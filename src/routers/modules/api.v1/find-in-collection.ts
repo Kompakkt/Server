@@ -1,5 +1,11 @@
 import { t } from 'elysia';
-import { Collection, UserRank, type IUserData } from '@kompakkt/common';
+import {
+  Collection,
+  isEntity,
+  UserRank,
+  type ICompilation,
+  type IUserData,
+} from '@kompakkt/common';
 import type { IDocument } from '@kompakkt/common';
 import { collectionMap } from 'src/mongo';
 import type { ServerDocument } from 'src/util/document-with-objectid-type';
@@ -12,6 +18,26 @@ import {
 import { checkIsOwner } from '../user-management/users';
 import { PermissionHelper } from 'src/routers/handlers/permission.service';
 import { log } from 'src/logger';
+
+/**
+ * Removes entity entries from a compilation payload that the requesting user
+ * cannot access, so private or draft entities are never embedded in the
+ * response of a public compilation.
+ */
+const removeInaccessibleEntities = async (
+  compilation: ServerDocument<ICompilation>,
+  userdata: ServerDocument<IUserData> | undefined,
+) => {
+  for (const [id, entry] of Object.entries(compilation.entities)) {
+    if (!isEntity(entry)) continue;
+    if (entry.online === true && entry.finished === true) continue;
+    const hasAccess =
+      !!userdata &&
+      ((await checkIsOwner({ collection: Collection.entity, doc: entry, userdata })) ||
+        !!(await PermissionHelper.getUserRoleInAccess(entry, userdata)));
+    if (!hasAccess) delete compilation.entities[id];
+  }
+};
 
 export const findSingleHandler = async (
   { collection, identifier }: { collection: Collection; identifier: string },
@@ -38,6 +64,9 @@ export const findSingleHandler = async (
     log(`Admin ${userdata.username} requested access to ${doc._id.toString()}`);
 
   if (doc.online) {
+    if (collection === Collection.compilation && !userHasAccess) {
+      await removeInaccessibleEntities(doc as ServerDocument<ICompilation>, userdata);
+    }
     return doc;
   } else {
     return userHasAccess ? doc : undefined;

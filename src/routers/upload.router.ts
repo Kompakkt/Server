@@ -1,4 +1,4 @@
-import archiver from 'archiver';
+import { Archiver, ZipArchive } from 'archiver';
 import { fetch } from 'bun';
 import { Elysia, t, type UnwrapSchema } from 'elysia';
 import { ObjectId } from 'mongodb';
@@ -497,7 +497,7 @@ const uploadRouter = new Elysia()
       // Create archive using archiver
       const zipPath = join(cwd, zipName);
       const output = createWriteStream(zipPath);
-      const archive = archiver('zip', { zlib: { level: 5 } });
+      const archive = new ZipArchive({ zlib: { level: 5 } });
 
       // Track progress
       let lastSentProgress = 0;

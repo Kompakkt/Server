@@ -30,6 +30,7 @@ import { isEntitySettings } from '@kompakkt/common';
 import { err, info, log, warn } from 'src/logger';
 import { collectionMap, entityCollection, userCollection } from 'src/mongo';
 import { exploreCache } from 'src/redis';
+import { ensureCompilationOnline } from 'src/jobs/ensure-compilation-online';
 import configServer from 'src/server.config';
 import type { ServerDocument } from 'src/util/document-with-objectid-type';
 import { MAX_PREVIEW_IMAGE_RESOLUTION, updatePreviewImage } from 'src/util/image-helpers';
@@ -376,6 +377,22 @@ const apiV1Router = new Elysia().use(configServer).group('/api/v1', app =>
               `Push diagnostics: saveHandler returned ${saveResult ? 'SUCCESS' : 'FALSE'} for ${collection} ${body._id}`,
             );
             if (!saveResult) return status(500, 'Failed saving document');
+
+            // Re-check derived visibility: a (re-)published compilation without
+            // any publicly visible entity is unpublished again
+            if (collection === Collection.compilation) {
+              const savedCompilation = await collectionMap[collection]
+                .findOne({ _id: new ObjectId(_id) })
+                .catch(error => {
+                  err(`Push diagnostics: failed re-fetching compilation ${_id}:`, error);
+                  return undefined;
+                });
+              if (savedCompilation) {
+                void ensureCompilationOnline(savedCompilation).catch(error => {
+                  err(`Failed to ensure online state of compilation ${_id} after push:`, error);
+                });
+              }
+            }
 
             if (!doesEntityExist) {
               log(`Making user owner of ${body._id} to ${collection}`);

@@ -3,8 +3,7 @@ import objectHash from 'object-hash';
 import { Collection, type ICompilation, type IEntity, type IUserData } from '@kompakkt/common';
 import { warn } from 'src/logger';
 import { compilationCollection, entityCollection } from 'src/mongo';
-import { searchCache } from 'src/redis';
-import { searchService } from 'src/sonic';
+import { searchService } from 'src/search';
 import type { ServerDocument } from 'src/util/document-with-objectid-type';
 import {
   AnnotationFilter,
@@ -64,10 +63,7 @@ export const exploreHandler = async (
       s => s.toLowerCase() === trimmedSearchText.toLowerCase(),
     );
     if (!exactSuggestionMatch) return;
-    const key = `search-terms::${collection}`;
-    searchCache.redis.send('ZINCRBY', [key, '1', exactSuggestionMatch]).catch(err => {
-      warn(`Failed to increment search term count for explore suggestions`, err);
-    });
+    searchService.recordSearchTerm(collection, exactSuggestionMatch);
   });
 
   const foundIds = hasSearchText ? await searchService.search(collection, trimmedSearchText) : [];

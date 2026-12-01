@@ -27,6 +27,7 @@ import { ensureDefaultPasswordStrategy } from './jobs/ensure-default-password-st
 import { migrateCreatorAndAccessFields } from './jobs/migrate-creator-and-access-fields';
 import { migrateFinishedDraftEntities } from './jobs/migrate-finished-draft-entities';
 import { migrateCompilationOnline } from './jobs/migrate-compilation-online';
+import { migrateCompilationOnlineFromContents } from './jobs/ensure-compilation-online';
 import { migrateUserFlags } from './jobs/migrate-user-flags';
 import { backfillProfileOwnerId } from './jobs/backfill-profile-owner-id';
 import { indexPersonalProfiles } from './jobs/index-personal-profiles';
@@ -39,6 +40,7 @@ const jobs = {
   migrateCreatorAndAccessFields,
   migrateFinishedDraftEntities,
   migrateCompilationOnline,
+  migrateCompilationOnlineFromContents,
   cleanupPersons,
   decreatePopularityTimer,
   ensureDefaultPasswordStrategy,

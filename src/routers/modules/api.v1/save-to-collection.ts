@@ -31,6 +31,7 @@ import {
   institutionCollection,
   personCollection,
   physicalEntityCollection,
+  profileCollection,
   tagCollection,
 } from 'src/mongo';
 import { entitiesCache, resolveCache } from 'src/redis';
@@ -70,6 +71,33 @@ const stampCreatorProfile = (
   return entries.map(entry =>
     entry._id === creator._id ? { ...entry, profile: entry.profile ?? creator.profile } : entry,
   );
+};
+
+/**
+ * Validate an associated-profile reference on a metadata person or institution:
+ * the profile must exist and match the expected kind. Invalid references are
+ * dropped so a stale link cannot block the save; an absent reference yields
+ * null, which explicitly clears a previously stored link ($set never unsets).
+ */
+const validateProfileReference = async (
+  reference: unknown,
+  expectedType: ProfileType,
+): Promise<ProfileReference | undefined> => {
+  if (typeof reference !== 'object' || reference === null) return undefined;
+  const { profileId, type } = reference as Partial<ProfileReference>;
+  if (typeof profileId !== 'string' || !ObjectId.isValid(profileId) || type !== expectedType) {
+    err(`Dropping invalid associated profile reference: ${JSON.stringify(reference)}`);
+    return undefined;
+  }
+  const profile = await profileCollection.findOne(
+    { _id: new ObjectId(profileId) },
+    { projection: { _id: 1 } },
+  );
+  if (!profile) {
+    err(`Dropping associated profile reference to missing profile ${profileId}`);
+    return undefined;
+  }
+  return { profileId, type };
 };
 
 const flattenRecordArray = (obj?: Record<string, any>): Record<string, IDocument[]> => {
@@ -157,7 +185,8 @@ const transformEntity: TransformFn<IEntity> = async (body, user, actingProfile) 
   const creator = isNew ? strippedUser : (asEntity.creator ?? strippedUser);
   const access = isNew ? stampCreatorProfile(asEntity.access, strippedUser) : asEntity.access;
 
-  const name = (digitalEntity?.title ?? asEntity.name ?? `Temp-${asEntity._id?.toString()}`).trim();
+  const digitalTitle = digitalEntity?.title?.trim();
+  const name = (digitalTitle || asEntity.name || `Temp-${asEntity._id?.toString()}`).trim();
 
   return {
     __hits: asEntity.__hits ?? 0,
@@ -294,6 +323,8 @@ const transformInstitution: TransformFn<IInstitution> = async body => {
     ...flattenRecord(asInstitution.addresses),
   };
 
+  const profile = await validateProfileReference(asInstitution.profile, ProfileType.organization);
+
   return {
     _id: asInstitution._id,
     addresses: combinedAddresses,
@@ -301,6 +332,7 @@ const transformInstitution: TransformFn<IInstitution> = async body => {
     notes: asInstitution.notes,
     roles: asInstitution.roles,
     university: asInstitution.university,
+    profile: profile ?? null,
   };
 };
 
@@ -329,6 +361,8 @@ const transformPerson: TransformFn<IPerson> = async body => {
     combinedInstitutions[key] = [...(combinedInstitutions[key] ?? []), ...arr];
   }
 
+  const profile = await validateProfileReference(asPerson.profile, ProfileType.user);
+
   return {
     _id: asPerson._id,
     contact_references: combinedContactReferences,
@@ -336,6 +370,7 @@ const transformPerson: TransformFn<IPerson> = async body => {
     prename: asPerson.prename,
     roles: asPerson.roles,
     institutions: combinedInstitutions,
+    profile: profile ?? null,
   };
 };
 

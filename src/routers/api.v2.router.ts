@@ -20,7 +20,7 @@ import { exploreHandler } from './modules/api.v2/explore';
 import { ExploreRequest } from './modules/api.v2/types';
 import { PermissionHelper, permissionService } from './handlers/permission.service';
 import { resolveProfileForUser } from './modules/user-management/profile-members';
-import { searchCache } from 'src/redis';
+import { searchService } from 'src/search';
 import { saveHandler } from './modules/api.v1/save-to-collection';
 import { deleteAny } from './modules/api.v1/deletion-strategies';
 import { userDataCollectionRouter } from './modules/user-management/userdata-collection.router';
@@ -540,30 +540,7 @@ const apiV2Router = new Elysia().use(configServer).group('/api/v2', app =>
     .get(
       '/explore-popular-searches',
       async ({ query: { collection, limit } }) => {
-        const key = `search-terms::${collection}`;
-        const topN = await searchCache.redis
-          .send('ZRANGE', [
-            key,
-            '1',
-            '+inf',
-            'BYSCORE',
-            'LIMIT',
-            '0',
-            (limit ?? 10).toString(),
-            'WITHSCORES',
-          ])
-          .then(result => {
-            return result.filter((entry: unknown): entry is [string, number] => {
-              if (!Array.isArray(entry)) return false;
-              const [query, score] = entry;
-              return typeof query === 'string' && !isNaN(Number(score));
-            }) as [string, number][];
-          })
-          .catch(err => {
-            warn(`Failed to retrieve popular searches for collection "${collection}": ${err}`);
-            return [] as [string, number][];
-          });
-        return topN;
+        return await searchService.popularSearches(collection, limit ?? 10);
       },
       {
         query: t.Object({

@@ -1,7 +1,7 @@
 import { ProfileMemberRole, ProfileType, type Collection } from '@kompakkt/common';
 import { info } from 'src/logger';
 import { Migrations, migrationCollection, profileCollection, userCollection } from 'src/mongo';
-import { searchService } from 'src/sonic';
+import { searchService } from 'src/search';
 
 export const backfillProfileOwnerId = async () => {
   const migrated = await migrationCollection.findOne({ name: Migrations.backfillProfileOwnerId });

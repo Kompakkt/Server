@@ -92,6 +92,7 @@ export enum Migrations {
   indexPersonalProfiles = 'indexPersonalProfiles',
   migrateFinishedDraftEntities = 'migrateFinishedDraftEntities',
   migrateCompilationOnlineField = 'migrateCompilationOnlineField',
+  migrateCompilationOnlineFromContents = 'migrateCompilationOnlineFromContents',
   migrateUserFlags = 'migrateUserFlags',
 }
 export const migrationCollection = accountsDb.collection<{

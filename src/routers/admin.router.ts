@@ -25,9 +25,10 @@ import { authService, signInBody } from './handlers/auth.service';
 import { RESOLVE_FULL_DEPTH, resolveEntity } from './modules/api.v1/resolving-strategies';
 import { resolveUsersDataObject } from './modules/user-management/users';
 import { exploreCache } from 'src/redis';
+import { updateParentCompilationsOnline } from 'src/jobs/ensure-compilation-online';
 import { RouterTags } from './tags';
 import { getMailDomainFromPublicURL } from 'src/util/get-mail-domain';
-import { info } from 'src/logger';
+import { err, info } from 'src/logger';
 
 const gatherDbCollectionStats = async <T extends Document>(collection: Collection<T>) => {
   const items = await collection.find().toArray();
@@ -254,6 +255,12 @@ const adminRouter = new Elysia()
           if (!updateResult) return status(500, 'Internal Server Error');
 
           void exploreCache.flush();
+          void updateParentCompilationsOnline(entity).catch(error => {
+            err(
+              `Failed to update parent compilations online state after toggling entity ${identifier}:`,
+              error,
+            );
+          });
 
           return resolveEntity({ _id }, RESOLVE_FULL_DEPTH);
         },

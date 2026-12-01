@@ -1,6 +1,6 @@
 import { type Collection, type IPublicProfile } from '@kompakkt/common';
 import type { ObjectId } from 'mongodb';
-import { searchService } from 'src/sonic';
+import { searchService } from 'src/search';
 
 export const PROFILE_SONIC_COLLECTION = 'profile' as Collection;
 

@@ -637,7 +637,10 @@ export class WikibaseService {
         }
       }
     }
-    log('Got choices from Wikibase', Object.entries(choices).map(([key, arr]) => [key, arr.length]));
+    log(
+      'Got choices from Wikibase',
+      Object.entries(choices).map(([key, arr]) => [key, arr.length]),
+    );
 
     return choices;
   }

@@ -222,3 +222,5 @@ src/common/*
 
 *-dump.json
 old_src/
+e2e-out/
+docs/

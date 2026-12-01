@@ -5,12 +5,31 @@ import { authService } from './handlers/auth.service';
 import { RouterTags } from './tags';
 import { info } from 'src/logger';
 import { ETarget, MailCollectionSchema } from 'src/types/mails';
+import { checkMailHealth } from './modules/mail/healthcheck';
 
 const mailRouter = new Elysia()
   .use(configServer)
   .use(authService)
   .group('/mail', group =>
     group
+      .get(
+        '/health',
+        async () => {
+          const healthy = await checkMailHealth();
+          return {
+            status: 'OK',
+            healthy,
+          };
+        },
+        {
+          response: {
+            200: t.Object({
+              status: t.String(),
+              healthy: t.Boolean(),
+            }),
+          },
+        },
+      )
       .post(
         '/sendmail',
         async ({ status, body: { mailbody, subject, target }, userdata }) => {

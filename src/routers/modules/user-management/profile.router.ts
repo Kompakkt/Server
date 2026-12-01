@@ -37,7 +37,7 @@ import {
   deleteProfileFromIndex,
   indexProfile,
 } from 'src/util/profile-index';
-import { searchService } from 'src/sonic';
+import { searchService } from 'src/search';
 
 const stripManagedProfileFields = (body: Partial<IPublicProfile> & { type: ProfileType }): void => {
   delete body.members;

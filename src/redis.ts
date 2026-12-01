@@ -98,7 +98,4 @@ export const resolveCache = new CacheClient(offset + 4, 60);
 // Cache explore requests
 export const exploreCache = new CacheClient(offset + 5, 60);
 
-// Search cache
-export const searchCache = new CacheClient(offset + 6, -1);
-
 export const pluginCache = new CacheClient(offset + 7, 60);

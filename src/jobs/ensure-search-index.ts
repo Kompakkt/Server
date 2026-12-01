@@ -6,7 +6,7 @@ import {
   resolveCompilation,
   resolveEntity,
 } from 'src/routers/modules/api.v1/resolving-strategies';
-import { searchService } from 'src/sonic';
+import { searchService } from 'src/search';
 
 export const SearchIndexJobState = new (class {
   #state: 'idle' | 'running' | 'done' = 'idle';

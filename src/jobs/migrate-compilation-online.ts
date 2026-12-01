@@ -33,7 +33,7 @@ export const migrateCompilationOnline = async () => {
     }
 
     await migrationCollection.insertOne({
-      name: Migrations.migrateCreatorAndAccessFields,
+      name: Migrations.migrateCompilationOnlineField,
       completedAt: Date.now(),
     });
   } catch (err) {

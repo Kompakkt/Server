@@ -241,14 +241,15 @@ const createResolver = <T extends ServerDocument<T>>(
     options?: HookOptions,
   ) => {
     const skipCache = options?.skipWikibaseCache === true;
-    const cachedEntity = obj?._id && !skipCache
-      ? await entitiesCache
-          .get<ServerDocument<T>>(`${collection.collectionName}::${obj._id}`)
-          .catch(error => {
-            err(`Error fetching entity from cache: ${error.toString()}`);
-            return undefined;
-          })
-      : undefined;
+    const cachedEntity =
+      obj?._id && !skipCache
+        ? await entitiesCache
+            .get<ServerDocument<T>>(`${collection.collectionName}::${obj._id}`)
+            .catch(error => {
+              err(`Error fetching entity from cache: ${error.toString()}`);
+              return undefined;
+            })
+        : undefined;
     const entity =
       cachedEntity ??
       (await resolveDocument(obj, collection, isTypeGuard).catch(error => {
