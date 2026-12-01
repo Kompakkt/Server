@@ -38,6 +38,7 @@ import {
   indexProfile,
 } from 'src/util/profile-index';
 import { searchService } from 'src/search';
+import { reindexEntitiesForProfiles } from 'src/search/entity-propagation';
 
 const stripManagedProfileFields = (body: Partial<IPublicProfile> & { type: ProfileType }): void => {
   delete body.members;
@@ -358,7 +359,13 @@ export const profileRouter = new Elysia()
       const updatedProfile = await profileCollection.findOne({
         _id: new ObjectId(organizationId),
       });
-      if (updatedProfile) indexProfile(updatedProfile);
+      if (updatedProfile) {
+        indexProfile(updatedProfile);
+        if (existingProfile.displayName !== updatedProfile.displayName) {
+          // Indexed entity search text contains profile displayNames; refresh it in the background
+          queueMicrotask(() => void reindexEntitiesForProfiles([organizationId]));
+        }
+      }
       return updatedProfile;
     },
     {
@@ -443,7 +450,13 @@ export const profileRouter = new Elysia()
       }
 
       const updatedProfile = await profileCollection.findOne({ _id });
-      if (updatedProfile) indexProfile(updatedProfile);
+      if (updatedProfile) {
+        indexProfile(updatedProfile);
+        if (profile && profile.displayName !== updatedProfile.displayName) {
+          // Indexed entity search text contains profile displayNames; refresh it in the background
+          queueMicrotask(() => void reindexEntitiesForProfiles([_id.toString()]));
+        }
+      }
       return updatedProfile;
     },
     {
@@ -663,6 +676,8 @@ export const profileRouter = new Elysia()
       if (deleteResult.deletedCount <= 0) return status(404, 'Profile not found');
 
       deleteProfileFromIndex(id);
+      // Agents still referencing the deleted profile must drop its indexed name
+      queueMicrotask(() => void reindexEntitiesForProfiles([id]));
 
       return status(200, { deleted: id });
     },

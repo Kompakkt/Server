@@ -35,6 +35,7 @@ const prepareInstitution = (institution?: IDocument | IPhysicalEntity | string) 
   isInstitution(institution)
     ? {
         name: institution.name,
+        profileName: (institution as { profileName?: string }).profileName,
         university: institution.university,
       }
     : undefined;
@@ -43,6 +44,7 @@ const preparePerson = (person?: IDocument | IPerson | string) =>
   isPerson(person)
     ? {
         name: person.prename + ' ' + person.name,
+        profileName: (person as { profileName?: string }).profileName,
         institutions: Object.values(person.institutions).flatMap(iArr =>
           iArr?.map(prepareInstitution),
         ),
@@ -141,18 +143,21 @@ export const buildSearchableFields = (
           persons?: Array<
             | {
                 name?: string;
+                profileName?: string;
                 institutions?:
-                  | Array<{ name?: string; university?: string } | undefined>
+                  | Array<{ name?: string; profileName?: string; university?: string } | undefined>
                   | undefined;
               }
             | undefined
           >;
-          institutions?: Array<{ name?: string; university?: string } | undefined>;
+          institutions?: Array<
+            { name?: string; profileName?: string; university?: string } | undefined
+          >;
           phyObjs?: Array<
             | {
                 title?: string;
                 description?: string;
-                persons?: Array<{ name?: string } | undefined> | undefined;
+                persons?: Array<{ name?: string; profileName?: string } | undefined> | undefined;
               }
             | undefined
           >;
@@ -169,15 +174,19 @@ export const buildSearchableFields = (
       creator: uniqueJoin(extractText(data.creator?.fullname)),
       title: uniqueJoin(extractText(metadata?.title)),
       description: uniqueJoin(extractText(metadata?.description)),
-      persons: uniqueJoin(persons.map(person => person?.name)),
+      persons: uniqueJoin(persons.flatMap(person => [person?.name, person?.profileName])),
       institutions: uniqueJoin(
-        institutions.flatMap(institution => [institution?.name, institution?.university]),
+        institutions.flatMap(institution => [
+          institution?.name,
+          institution?.profileName,
+          institution?.university,
+        ]),
       ),
       related: uniqueJoin(
         related.flatMap(obj => [
           ...extractText(obj?.title),
           ...extractText(obj?.description),
-          ...extractText(obj?.persons?.map(person => person?.name)),
+          ...extractText(obj?.persons?.flatMap(person => [person?.name, person?.profileName])),
         ]),
       ),
     };

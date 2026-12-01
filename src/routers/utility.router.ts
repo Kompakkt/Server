@@ -13,10 +13,31 @@ import {
   EntityAccessRole,
   ICompilationResolvedSchema,
   ICompilationSchema,
+  type IEntity,
   UserRank,
 } from '@kompakkt/common';
 import { info } from 'src/logger';
 import { RouterTags } from './tags';
+import type { ServerDocument } from 'src/util/document-with-objectid-type';
+import type { AuthUser } from 'src/mongo';
+
+const canEditEntity = async (entity: ServerDocument<IEntity>, userdata: AuthUser) => {
+  const currentAccess = entity.access.find(user => user._id === userdata._id.toString());
+  const isOwner = await checkIsOwner({
+    doc: entity,
+    collection: Collection.entity,
+    userdata,
+  });
+
+  const isAdmin = userdata.role === UserRank.admin;
+
+  return (
+    currentAccess?.role === EntityAccessRole.owner ||
+    currentAccess?.role === EntityAccessRole.editor ||
+    isOwner ||
+    isAdmin
+  );
+};
 
 const utilityRouter = new Elysia().use(configServer).group('/utility', app =>
   app
@@ -50,25 +71,7 @@ const utilityRouter = new Elysia().use(configServer).group('/utility', app =>
         const entity = await entityCollection.findOne({ _id: new ObjectId(entityId) });
         if (!entity) return status(404, 'Not Found');
 
-        const hasAccess = await (async () => {
-          const currentAccess = entity.access.find(user => user._id === userdata._id.toString());
-          const isOwner = await checkIsOwner({
-            doc: entity,
-            collection: Collection.entity,
-            userdata,
-          });
-
-          const isAdmin = userdata.role === UserRank.admin;
-
-          return (
-            currentAccess?.role === EntityAccessRole.owner ||
-            currentAccess?.role === EntityAccessRole.editor ||
-            isOwner ||
-            isAdmin
-          );
-        })();
-
-        if (!hasAccess)
+        if (!(await canEditEntity(entity, userdata)))
           return status(
             403,
             'Forbidden - You do not have permission to generate a preview for this entity',
@@ -118,6 +121,48 @@ const utilityRouter = new Elysia().use(configServer).group('/utility', app =>
         detail: {
           description:
             'Generate a video preview for an entity based on provided screenshots. You must have access to the entity to use this endpoint.',
+          tags: [RouterTags.Utility],
+        },
+      },
+    )
+    .post(
+      '/custom-skybox',
+      async ({ body: { entityId, data }, status, userdata }) => {
+        if (!userdata) return status(403, 'Forbidden');
+        const entity = await entityCollection.findOne({ _id: new ObjectId(entityId) });
+        if (!entity) return status(404, 'Not Found');
+
+        if (!(await canEditEntity(entity, userdata)))
+          return status(
+            403,
+            'Forbidden - You do not have permission to upload a custom skybox for this entity',
+          );
+
+        const buffer = Buffer.from(data, 'base64');
+        if (buffer.length === 0) return status(400, 'Bad Request - Invalid base64 skybox data');
+
+        const skyboxPath = `${RootDirectory}/${Configuration.Uploads.UploadDirectory}/skyboxes/`;
+        await mkdir(skyboxPath, { recursive: true });
+        await Bun.write(`${skyboxPath}${entityId}.env`, buffer);
+
+        return { skyboxUrl: `/server/uploads/skyboxes/${entityId}.env` };
+      },
+      {
+        response: {
+          200: t.Object({ skyboxUrl: t.String() }),
+          400: t.Any(),
+          403: t.Any(),
+          404: t.Any(),
+          500: t.Any(),
+        },
+        body: t.Object({
+          entityId: t.String(),
+          data: t.String(),
+        }),
+        isLoggedIn: true,
+        detail: {
+          description:
+            'Upload a custom skybox for an entity as base64-encoded .env data. You must have access to the entity to use this endpoint. The returned skyboxUrl points at the uploaded file.',
           tags: [RouterTags.Utility],
         },
       },

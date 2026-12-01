@@ -48,7 +48,15 @@ const entityA = {
   relatedDigitalEntity: {
     title: 'Aphrodite Replica',
     description: 'Ancient marble sculpture from Greece',
-    persons: [{ prename: 'Max', name: 'Mustermann', institutions: personInstitutions }],
+    persons: [
+      {
+        prename: 'Max',
+        name: 'Mustermann',
+        profile: { profileId: '65eeeeeeeeeeeeeeeeeeeeee', type: 'user' },
+        profileName: 'Voyager',
+        institutions: personInstitutions,
+      },
+    ],
     institutions: [{ name: 'Universität zu Köln', addresses: [] }],
     phyObjs: [
       {
@@ -143,6 +151,14 @@ describe.skipIf(!available)('RediSearchService', () => {
       entityAId.toString(),
       entityBId.toString(),
     ]);
+  });
+
+  test('search finds entities by associated profile displayName', async () => {
+    expect((await service.search(Collection.entity, 'voyager')).map(String)).toEqual([
+      entityAId.toString(),
+    ]);
+    const terms = await service.suggest(Collection.entity, 'voy');
+    expect(terms).toContain('voyager');
   });
 
   test('compilation search covers own fields and contained entity names', async () => {

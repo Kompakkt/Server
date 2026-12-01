@@ -8,6 +8,11 @@ import {
 } from 'src/routers/modules/api.v1/resolving-strategies';
 import { findParentCompilations, findParentEntities } from 'src/util/cascade-helpers';
 import { searchService } from 'src/search';
+import { injectProfileNames } from 'src/search/profile-names';
+import {
+  reindexEntitiesForInstitutions,
+  reindexEntitiesForPersons,
+} from 'src/search/entity-propagation';
 
 HookManager.addHook({
   collection: Collection.entity,
@@ -15,6 +20,7 @@ HookManager.addHook({
   callback: async entity => {
     if (isEntity(entity)) {
       log(`Re-indexing document ${entity._id} using afterSave hook`);
+      await injectProfileNames(entity);
       searchService.updateDocument(Collection.entity, entity);
       findParentCompilations(entity)
         .then(parentCompilations => {
@@ -27,7 +33,9 @@ HookManager.addHook({
         .then(resolvedCompilations => {
           for (const compilation of resolvedCompilations) {
             if (!isCompilation(compilation)) continue;
-            searchService.updateDocument(Collection.compilation, compilation);
+            void injectProfileNames(compilation).then(() => {
+              searchService.updateDocument(Collection.compilation, compilation);
+            });
           }
         });
     }
@@ -41,6 +49,7 @@ HookManager.addHook({
   callback: async compilation => {
     if (isCompilation(compilation)) {
       log(`Re-indexing document ${compilation._id} using afterSave hook`);
+      await injectProfileNames(compilation);
       searchService.updateDocument(Collection.compilation, compilation);
     }
     return compilation;
@@ -84,13 +93,34 @@ HookManager.addHook({
             parentEntities.map(parentEntity => resolveEntity(parentEntity, RESOLVE_FULL_DEPTH)),
           );
         })
-        .then(resolvedEntities => {
+        .then(async resolvedEntities => {
           for (const resolvedEntity of resolvedEntities) {
             if (!isEntity(resolvedEntity)) continue;
+            await injectProfileNames(resolvedEntity);
             searchService.updateDocument(Collection.entity, resolvedEntity);
           }
         });
     }
     return digitalEntity;
+  },
+});
+
+HookManager.addHook({
+  collection: Collection.person,
+  type: 'afterSave',
+  callback: async person => {
+    // Metadata changes (e.g. an associated profile) must propagate to the
+    // entity index, which works on resolved entities embedding agent copies.
+    void reindexEntitiesForPersons([person._id.toString()]);
+    return person;
+  },
+});
+
+HookManager.addHook({
+  collection: Collection.institution,
+  type: 'afterSave',
+  callback: async institution => {
+    void reindexEntitiesForInstitutions([institution._id.toString()]);
+    return institution;
   },
 });

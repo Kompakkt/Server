@@ -7,6 +7,7 @@ import {
   resolveEntity,
 } from 'src/routers/modules/api.v1/resolving-strategies';
 import { searchService } from 'src/search';
+import { injectProfileNames } from 'src/search/profile-names';
 
 export const SearchIndexJobState = new (class {
   #state: 'idle' | 'running' | 'done' = 'idle';
@@ -21,18 +22,22 @@ export const SearchIndexJobState = new (class {
     const entityCursor = entityCollection.find({ finished: true, online: true });
     let startTime = performance.now();
     for await (const entity of entityCursor) {
-      await resolveEntity(entity, RESOLVE_FULL_DEPTH).then(resolved =>
-        resolved ? searchService.updateDocument(Collection.entity, resolved) : undefined,
-      );
+      await resolveEntity(entity, RESOLVE_FULL_DEPTH).then(async resolved => {
+        if (!resolved) return;
+        await injectProfileNames(resolved);
+        searchService.updateDocument(Collection.entity, resolved);
+      });
     }
     const entitiesDuration = ((performance.now() - startTime) / 1000).toFixed(2);
 
     const compilationCursor = compilationCollection.find({});
     startTime = performance.now();
     for await (const compilation of compilationCursor) {
-      await resolveCompilation(compilation, RESOLVE_FULL_DEPTH).then(resolved =>
-        resolved ? searchService.updateDocument(Collection.compilation, resolved) : undefined,
-      );
+      await resolveCompilation(compilation, RESOLVE_FULL_DEPTH).then(async resolved => {
+        if (!resolved) return;
+        await injectProfileNames(resolved);
+        searchService.updateDocument(Collection.compilation, resolved);
+      });
     }
     const compilationsDuration = ((performance.now() - startTime) / 1000).toFixed(2);
 
