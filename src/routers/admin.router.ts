@@ -73,6 +73,33 @@ const DbCollectionStatsSchema = t.Object({
   currentWeekCount: t.Number(),
 });
 
+const UsageCountSchema = t.Object({
+  total: t.Number(),
+  online: t.Number(),
+  annotations: t.Number(),
+});
+
+const gatherUsageCounts = async <T extends Document>(collection: Collection<T>) => {
+  const [stats] = await collection
+    .aggregate<{ total: number; online: number; annotations: number }>([
+      {
+        $group: {
+          _id: null,
+          total: { $sum: 1 },
+          online: { $sum: { $cond: [{ $eq: ['$online', true] }, 1, 0] } },
+          annotations: {
+            $sum: {
+              $cond: [{ $eq: ['$online', true] }, { $ifNull: ['$__annotationCount', 0] }, 0],
+            },
+          },
+        },
+      },
+    ])
+    .toArray();
+  if (!stats) return { total: 0, online: 0, annotations: 0 };
+  return { total: stats.total, online: stats.online, annotations: stats.annotations };
+};
+
 const adminRouter = new Elysia()
   .use(configServer)
   .use(authService)
@@ -132,6 +159,31 @@ const adminRouter = new Elysia()
               compilations: DbCollectionStatsSchema,
               users: DbCollectionStatsSchema,
               annotations: DbCollectionStatsSchema,
+            }),
+          },
+        },
+      )
+      .post(
+        '/reports/usage',
+        async () => {
+          const [users, entities, compilations] = await Promise.all([
+            userCollection.countDocuments({}),
+            gatherUsageCounts(entityCollection),
+            gatherUsageCounts(compilationCollection),
+          ]);
+          return { users, entities, compilations };
+        },
+        {
+          detail: {
+            description:
+              'Get usage report: number of registered users, total and online entity/compilation counts, and annotation counts summed from __annotationCount of online entities and compilations',
+            tags: [RouterTags.Admin],
+          },
+          response: {
+            200: t.Object({
+              users: t.Number(),
+              entities: UsageCountSchema,
+              compilations: UsageCountSchema,
             }),
           },
         },

@@ -24,7 +24,7 @@ import { Environment } from './environment';
 import type { IMailCollection } from './types/mails';
 const { Hostname, Port, ClientURL } = Configuration.Mongo;
 
-const mongoClient = ClientURL
+export const mongoClient = ClientURL
   ? new MongoClient(ClientURL)
   : new MongoClient(`mongodb://${Hostname}:${Port}`, {
       auth: {
