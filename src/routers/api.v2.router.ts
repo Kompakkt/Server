@@ -963,6 +963,79 @@ const apiV2Router = new Elysia().use(configServer).group('/api/v2', app =>
           tags: [RouterTags['API V2']],
         },
       },
+    )
+    .post(
+      '/compilation/reorder-entities',
+      async ({ status, body: { compilationId, orderedEntityIds }, userdata }) => {
+        if (!userdata) {
+          return status(401, 'Unauthorized');
+        }
+
+        const compilation = await resolveCompilation({ _id: compilationId }, 0);
+        if (!compilation) return status(404, 'Compilation not found');
+        const userrole = compilation.access.find(
+          user => user._id === userdata._id.toString(),
+        )?.role;
+        if (!userrole) return status(403, 'You do not have access to the specified compilation');
+        if (userrole === EntityAccessRole.viewer)
+          return status(403, 'You must have at least editor access to the specified compilation');
+
+        const currentEntityIds = Object.keys(compilation.entities);
+        const requestedEntityIds = [...new Set(orderedEntityIds)];
+
+        // Reordering an empty compilation is a no-op
+        if (currentEntityIds.length === 0) return { success: true };
+
+        const sameIds =
+          currentEntityIds.length === requestedEntityIds.length &&
+          currentEntityIds.every(entityId => requestedEntityIds.includes(entityId));
+        if (!sameIds) {
+          return status(
+            400,
+            'The specified entity identifiers must contain exactly the identifiers of all entities in the compilation',
+          );
+        }
+
+        compilation.entities = Object.fromEntries(
+          requestedEntityIds.map(entityId => [entityId, compilation.entities[entityId]]),
+        );
+
+        const saveResult = await saveHandler({
+          collection: Collection.compilation,
+          body: { ...compilation, _id: compilation._id.toString() },
+          userdata,
+        }).catch(err => {
+          warn(`Failed to reorder entities in compilation ${compilation._id}: ${err}`);
+          return false;
+        });
+        if (!saveResult) {
+          return status(500, 'Failed to reorder entities in compilation');
+        }
+
+        return { success: true };
+      },
+      {
+        isLoggedIn: true,
+        body: t.Object({
+          compilationId: t.String({ description: 'The identifier of the compilation.' }),
+          orderedEntityIds: t.Array(t.String(), {
+            description: 'The identifiers of all entities of the compilation in the desired order.',
+          }),
+        }),
+        response: {
+          200: t.Object({ success: t.Boolean() }),
+          400: t.Any(),
+          401: t.Any(),
+          403: t.Any(),
+          404: t.Any(),
+          500: t.Any(),
+        },
+        detail: {
+          description:
+            'Reorders the entities of a compilation. The user must have edit access to the compilation. The order is persisted as the key order of the entities record.',
+          tags: [RouterTags['API V2']],
+        },
+      },
     ),
 );
 
