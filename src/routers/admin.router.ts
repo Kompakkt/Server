@@ -174,7 +174,10 @@ const adminRouter = new Elysia()
           response: {
             200: t.Object({
               entities: DbCollectionStatsSchema,
+              finishedEntities: DbCollectionStatsSchema,
+              onlineEntities: DbCollectionStatsSchema,
               compilations: DbCollectionStatsSchema,
+              onlineCompilations: DbCollectionStatsSchema,
               users: DbCollectionStatsSchema,
               annotations: DbCollectionStatsSchema,
             }),
