@@ -129,7 +129,8 @@ export class DashboardAggregator {
 
   addStoredDay(stored: StoredDay) {
     this.totalRequests += stored.requests;
-    if (this.firstSeen === null || stored.firstSeen < this.firstSeen) this.firstSeen = stored.firstSeen;
+    if (this.firstSeen === null || stored.firstSeen < this.firstSeen)
+      this.firstSeen = stored.firstSeen;
     if (this.lastSeen === null || stored.lastSeen > this.lastSeen) this.lastSeen = stored.lastSeen;
 
     this.days.set(stored.date, {

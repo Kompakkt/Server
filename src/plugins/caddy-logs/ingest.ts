@@ -33,7 +33,11 @@ const groupByDate = (entries: CaddyLogEntry[]) => {
   return byDate;
 };
 
-const ingestGzipFile = async (file: string, directory: string, database: string): Promise<StoredDay[]> => {
+const ingestGzipFile = async (
+  file: string,
+  directory: string,
+  database: string,
+): Promise<StoredDay[]> => {
   const collection = filesCollection(database);
   const logFile = Bun.file(join(directory, file));
   const size = logFile.size;
@@ -59,11 +63,9 @@ const ingestGzipFile = async (file: string, directory: string, database: string)
   }
 
   const storedFile = { size, lastModified, sha256, ingestedAt: Date.now(), days };
-  await collection.replaceOne(
-    { _id: file },
-    storedFile as unknown as WithoutId<StoredLogFile>,
-    { upsert: true },
-  );
+  await collection.replaceOne({ _id: file }, storedFile as unknown as WithoutId<StoredLogFile>, {
+    upsert: true,
+  });
   return days;
 };
 

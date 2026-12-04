@@ -1,5 +1,5 @@
 import { Elysia, t, type TSchema } from 'elysia';
-import { Collection, ObjectId, type Document } from 'mongodb';
+import { Collection, ObjectId, type Document, type Filter } from 'mongodb';
 import { randomBytes } from 'node:crypto';
 import {
   IEntitySchema,
@@ -30,8 +30,11 @@ import { RouterTags } from './tags';
 import { getMailDomainFromPublicURL } from 'src/util/get-mail-domain';
 import { err, info } from 'src/logger';
 
-const gatherDbCollectionStats = async <T extends Document>(collection: Collection<T>) => {
-  const items = await collection.find().toArray();
+const gatherDbCollectionStats = async <T extends Document>(
+  collection: Collection<T>,
+  filter: Filter<T> = {},
+) => {
+  const items = await collection.find(filter).toArray();
   const creationDates = items.map(item => new ObjectId(item._id).getTimestamp());
 
   // Yearly stats
@@ -139,18 +142,33 @@ const adminRouter = new Elysia()
         },
       )
       .post(
-        '/stats',
+        '/reports/yearly-usage',
         async () => {
           const entities = await gatherDbCollectionStats(entityCollection);
+          const finishedEntities = await gatherDbCollectionStats(entityCollection, {
+            finished: true,
+          });
+          const onlineEntities = await gatherDbCollectionStats(entityCollection, { online: true });
           const compilations = await gatherDbCollectionStats(compilationCollection);
+          const onlineCompilations = await gatherDbCollectionStats(compilationCollection, {
+            online: true,
+          });
           const users = await gatherDbCollectionStats(userCollection);
           const annotations = await gatherDbCollectionStats(annotationCollection);
 
-          return { entities, compilations, users, annotations };
+          return {
+            entities,
+            finishedEntities,
+            onlineEntities,
+            compilations,
+            onlineCompilations,
+            users,
+            annotations,
+          };
         },
         {
           detail: {
-            description: 'Get statistics about the database collections',
+            description: 'Get statistics about the database collections by year',
             tags: [RouterTags.Admin],
           },
           response: {
@@ -164,7 +182,7 @@ const adminRouter = new Elysia()
         },
       )
       .post(
-        '/reports/usage',
+        '/reports/total-usage',
         async () => {
           const [users, entities, compilations] = await Promise.all([
             userCollection.countDocuments({}),
