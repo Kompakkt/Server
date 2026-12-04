@@ -113,6 +113,13 @@ export const authService = new Elysia({ name: 'authService' })
         return;
       },
     },
+    isOnboarded: {
+      resolve: ({ status, userdata }) => {
+        if (userdata?.flags?.includes(UserFlag.needsOnboarding))
+          return status('Forbidden', 'You must complete onboarding before accessing this resource');
+        return;
+      },
+    },
     verifyLoginData: {
       resolve: async ({ status, body, params, useAuthController }) => {
         if (!isSignInBody(body)) return status('Forbidden', 'Invalid sign-in data');

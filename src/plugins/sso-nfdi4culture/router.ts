@@ -1,7 +1,7 @@
 import { SAML } from '@node-saml/node-saml';
 import Elysia, { Cookie, t } from 'elysia';
 import { ObjectId } from 'mongodb';
-import { log, warn } from 'src/logger';
+import { err, log, warn } from 'src/logger';
 import { userCollection } from 'src/mongo';
 import configServer from 'src/server.config';
 import { getSAMLConfig } from './config';
@@ -10,6 +10,25 @@ import { createNewUserProfile } from 'src/util/create-new-user-profile';
 import { pluginCache } from 'src/redis';
 
 export const SSONFDI4CultureRouterTag = 'SSO NFDI4Culture';
+
+const hintForSamlValidationError = (message: string) => {
+  if (message.includes('Invalid document signature')) {
+    return 'The IdP did not sign the response envelope. Set SAML_WANT_RESPONSE_SIGNED=false if it signs only assertions, and verify SAML_CERT_PATH matches the IdP metadata';
+  }
+  if (message.toLowerCase().includes('invalid signature')) {
+    return 'The certificate in SAML_CERT_PATH likely does not match the key that signed the assertion. Re-export the IdP certificate from its metadata endpoint';
+  }
+  if (message.includes('not yet valid') || message.includes('expired')) {
+    return 'The SAML timestamps do not match the server clock. Synchronise clocks or set acceptedClockSkewMs in the plugin config';
+  }
+  if (message.includes('audience mismatch')) {
+    return 'SAML_ISSUER does not match the audience the IdP placed in the assertion';
+  }
+  if (message.includes('InResponseTo')) {
+    return 'The IdP echoed an InResponseTo that this server did not issue. Start the login from this server and retry';
+  }
+  return '';
+};
 
 const handleSAMLCallback = async ({
   redirect,
@@ -26,11 +45,33 @@ const handleSAMLCallback = async ({
   cookie: Record<string, Cookie<unknown>>;
   jwt: { sign: (payload: any) => any };
 }) => {
-  const samlService = new SAML(await getSAMLConfig());
-  const result = await samlService.validatePostResponseAsync(body);
-  if (!result || !result.profile) return status(401, 'Invalid SAML response');
+  const samlService = await getSAMLConfig()
+    .then(config => new SAML(config))
+    .catch((configError: unknown) => {
+      err('SAML plugin configuration error:', configError);
+      return null;
+    });
+  if (!samlService) {
+    return status(
+      503,
+      'SAML plugin is not configured correctly. Check the SAML_* environment variables and that SAML_KEY_PATH and SAML_CERT_PATH are readable.',
+    );
+  }
 
-  const user = samlProfileToUser(result.profile);
+  const validation = await samlService.validatePostResponseAsync(body).then(
+    result => ({ ok: true as const, result }),
+    (validationError: unknown) => ({ ok: false as const, error: validationError }),
+  );
+  if (!validation.ok) {
+    err('SAML response validation failed:', validation.error);
+    const message =
+      validation.error instanceof Error ? validation.error.message : String(validation.error);
+    const hint = hintForSamlValidationError(message);
+    return status(502, `SAML response validation failed: ${message}${hint ? `. ${hint}` : ''}`);
+  }
+  if (!validation.result || !validation.result.profile) return status(401, 'Invalid SAML response');
+
+  const user = samlProfileToUser(validation.result.profile);
   if (!user) return status(401, 'Failed to extract user from SAML response');
 
   const { username, mail, strategy } = user;
@@ -139,8 +180,42 @@ const ssoNFDI4CultureRouter = new Elysia()
   )
   .get(
     '/sso-nfdi4culture/saml/health',
-    () => {
-      return { status: 'OK', message: 'SAML authentication service is running' };
+    async ({ status }) => {
+      const config = await getSAMLConfig().catch((configError: unknown) => {
+        err('SAML plugin configuration error:', configError);
+        return null;
+      });
+      if (!config) {
+        return status(
+          503,
+          'SAML plugin is not configured correctly. Check the SAML_* environment variables and that SAML_KEY_PATH and SAML_CERT_PATH are readable.',
+        );
+      }
+      if (!config.entryPoint) {
+        return status(503, 'SAML plugin is not configured correctly. SAML_ENTRYPOINT is not set.');
+      }
+      const reachable = await fetch(config.entryPoint, {
+        method: 'HEAD',
+        redirect: 'manual',
+        signal: AbortSignal.timeout(5000),
+      })
+        .then(() => true)
+        .catch((fetchError: unknown) => {
+          warn('SAML identity provider unreachable:', fetchError);
+          return false;
+        });
+      if (!reachable) {
+        return status(
+          502,
+          `Identity provider at ${config.entryPoint} is unreachable. Check that the IdP container is running and that the host in SAML_ENTRYPOINT resolves from inside the server container.`,
+        );
+      }
+      return {
+        status: 'OK',
+        message: 'SAML authentication service is running',
+        entry_point: config.entryPoint,
+        idp: 'reachable',
+      };
     },
     {
       detail: {

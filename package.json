@@ -35,7 +35,7 @@
     "@elysiajs/openapi": "^1.4.16",
     "@elysiajs/server-timing": "^1.4.0",
     "@elysiajs/static": "^1.4.7",
-    "@kompakkt/common": "git+https://github.com/Kompakkt/Common.git#780d60f7f02b574a61acc81cd203d887e02716b0",
+    "@kompakkt/common": "git+https://github.com/Kompakkt/Common.git#b6deb1638df76cd50e7101267f5f0d28973ec21a",
     "@react-email/components": "^1.0.11",
     "@react-email/preview-server": "^5.2.10",
     "@react-email/render": "^2.0.5",

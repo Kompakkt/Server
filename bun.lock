@@ -10,7 +10,7 @@
         "@elysiajs/openapi": "^1.4.16",
         "@elysiajs/server-timing": "^1.4.0",
         "@elysiajs/static": "^1.4.7",
-        "@kompakkt/common": "git+https://github.com/Kompakkt/Common.git#780d60f7f02b574a61acc81cd203d887e02716b0",
+        "@kompakkt/common": "git+https://github.com/Kompakkt/Common.git#b6deb1638df76cd50e7101267f5f0d28973ec21a",
         "@react-email/components": "^1.0.11",
         "@react-email/preview-server": "^5.2.10",
         "@react-email/render": "^2.0.5",
@@ -234,7 +234,7 @@
 
     "@jridgewell/trace-mapping": ["@jridgewell/trace-mapping@0.3.31", "", { "dependencies": { "@jridgewell/resolve-uri": "^3.1.0", "@jridgewell/sourcemap-codec": "^1.4.14" } }, "sha512-zzNR+SdQSDJzc8joaeP8QQoCQr8NuYx2dIIytl1QeBEZHJ9uW6hebsrYgbz8hJwUQao3TWCMtmfV8Nu1twOLAw=="],
 
-    "@kompakkt/common": ["@kompakkt/common@github:Kompakkt/Common#780d60f", { "dependencies": { "elysia": "^1.4.28" }, "hasInstallScript": true }, "Kompakkt-Common-780d60f", "sha512-ivepXbsag6DygxsuwCZF1H4anKC/r2JW1n3bu/Jh59FWqP58pmJNvTENB6islqpFp61G7H2pLdc1qT1cmh6QoQ=="],
+    "@kompakkt/common": ["@kompakkt/common@github:Kompakkt/Common#b6deb16", { "dependencies": { "elysia": "^1.4.28" }, "hasInstallScript": true }, "Kompakkt-Common-b6deb16", "sha512-OYwuj5yi7MORTU6BdMQgZbgAoqH8/HeiYTwt1NQCgYWFUYEh4hpQ4otr1lmre2mvKIgV+tDPUHPYIt57dh5gvg=="],
 
     "@kompakkt/openapi-gen": ["@kompakkt/openapi-gen@workspace:packages/openapi-gen"],
 

@@ -5,6 +5,8 @@ import {
   type IUserData,
   IUserDataSchema,
   IUserDataWithoutDataSchema,
+  ProfileType,
+  UserFlag,
   UserRank,
 } from '@kompakkt/common';
 import { info, warn } from 'src/logger';
@@ -212,6 +214,73 @@ const userManagementRouter = new Elysia()
           detail: {
             description:
               'Endpoint to check if the user is authenticated and retrieve their user data.',
+            tags: [RouterTags['User Management']],
+          },
+        },
+      )
+      .post(
+        '/onboarding/complete',
+        async ({ status, userdata, body }) => {
+          if (!userdata) return status(401, 'No session');
+
+          if (!userdata.flags?.includes(UserFlag.needsOnboarding)) {
+            return status(403, 'This account does not require onboarding');
+          }
+
+          const prename = body.prename.trim();
+          const surname = body.surname.trim();
+          if (!prename || !surname) {
+            return status(400, 'Prename and surname must not be empty');
+          }
+
+          const fullname = `${prename} ${surname}`;
+          const flags = (userdata.flags ?? []).filter(flag => flag !== UserFlag.needsOnboarding);
+
+          const profiles = [...userdata.profiles];
+          if (!profiles.some(profile => profile.type === ProfileType.user)) {
+            const userProfile = await createNewUserProfile({
+              ...userdata,
+              prename,
+              surname,
+              fullname,
+            }).catch(error => {
+              warn('Error creating user profile during onboarding:', error);
+              return null;
+            });
+            if (!userProfile) return status(500, 'Failed creating user profile');
+            profiles.push(userProfile);
+          }
+
+          const updatedUser = await userCollection.findOneAndUpdate(
+            { _id: userdata._id },
+            { $set: { prename, surname, fullname, flags, profiles } },
+            { returnDocument: 'after' },
+          );
+          if (!updatedUser) return status(500, 'Failed updating user');
+
+          info(`User ${updatedUser.username} completed onboarding`);
+
+          // As IUserDataWithoutData
+          const user = { ...updatedUser };
+          delete (user as any).data;
+          return user;
+        },
+        {
+          isLoggedIn: true,
+          body: t.Object({
+            prename: t.String({ minLength: 1 }),
+            surname: t.String({ minLength: 1 }),
+          }),
+          response: {
+            200: IUserDataWithoutDataSchema,
+            400: t.Any(),
+            401: t.Any(),
+            403: t.Any(),
+            500: t.Any(),
+          },
+          detail: {
+            description:
+              'Endpoint to complete onboarding for accounts created via external identity providers that did not supply profile data. Accepts prename and surname, derives fullname, creates the user profile if it is missing, and clears the needsOnboarding flag. Returns the updated user data.',
             tags: [RouterTags['User Management']],
           },
         },

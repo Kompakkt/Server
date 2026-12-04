@@ -1,7 +1,7 @@
 import Elysia, { t } from 'elysia';
 import { ObjectId } from 'mongodb';
 import * as OpenIDClient from 'openid-client';
-import { UserRank } from '@kompakkt/common';
+import { UserFlag, UserRank } from '@kompakkt/common';
 import { err, log } from 'src/logger';
 import { type AuthUser, userCollection } from 'src/mongo';
 import configServer from 'src/server.config';
@@ -18,6 +18,10 @@ const getClientConfig = async () => {
       post: OpenIDClient.ClientSecretPost,
       jwt: OpenIDClient.ClientSecretJwt,
     }[config.oidc_auth_type](config.client_secret),
+    {
+      timeout: 5,
+      ...(config.allow_insecure ? { execute: [OpenIDClient.allowInsecureRequests] } : {}),
+    },
   );
 };
 
@@ -27,8 +31,35 @@ const oidcRouter = new Elysia()
   .use(configServer)
   .get(
     '/oidc/health',
-    () => {
-      return { status: 'OK', message: 'OIDC authentication service is running' };
+    async ({ status }) => {
+      let config;
+      try {
+        config = getOIDCConfig();
+      } catch (error) {
+        return status(503, `OIDC plugin is not configured: ${(error as Error).message}`);
+      }
+      try {
+        const discovered = await getClientConfig();
+        const discoveredIssuer = discovered.serverMetadata()?.issuer;
+        if (discoveredIssuer !== config.issuer) {
+          return status(
+            502,
+            `Issuer mismatch: OIDC_ISSUER is ${config.issuer}, but the provider reports ${discoveredIssuer}`,
+          );
+        }
+        return {
+          status: 'OK',
+          message: 'OIDC authentication service is running',
+          issuer: config.issuer,
+          idp: 'reachable',
+        };
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        return status(
+          502,
+          `Identity provider at ${config.issuer} is unreachable: ${message}. Check that the IdP container is running and that the host in OIDC_ISSUER resolves from inside the server container. Note: Bun resolves *.localhost names to loopback inside containers, so an issuer host ending in .localhost can never point at another container.`,
+        );
+      }
     },
     {
       detail: {
@@ -90,13 +121,8 @@ const oidcRouter = new Elysia()
           oidcConfig.force_https
             ? new URL(request.url.replace('http://', 'https://'))
             : new URL(request.url),
-          {
-            pkceCodeVerifier: oidc_code_verifier.value,
-            expectedState: oidc_state.value,
-          },
-          {
-            redirect_uri: oidcConfig.redirect_uri,
-          },
+          { pkceCodeVerifier: oidc_code_verifier.value, expectedState: oidc_state.value },
+          { redirect_uri: oidcConfig.redirect_uri },
         );
 
         const userinfo = await OpenIDClient.fetchUserInfo(
@@ -118,13 +144,16 @@ const oidcRouter = new Elysia()
 
           if (!resolvedUser) {
             log(`OIDC: User ${username} not found. Creating new account...`);
+            const prename = (userinfo.given_name as string) || '';
+            const surname = (userinfo.family_name as string) || '';
             const newUser = {
               username,
               fullname: (userinfo.name as string) || username,
-              prename: (userinfo.given_name as string) || '',
-              surname: (userinfo.family_name as string) || '',
+              prename,
+              surname,
               mail: email,
               role: UserRank.uploader,
+              flags: prename && surname ? [] : [UserFlag.needsOnboarding],
               data: {},
               strategy: 'oidc',
               _id: new ObjectId(),

@@ -9,6 +9,7 @@ export const getOIDCConfig = () => {
     OIDC_SCOPE,
     OIDC_AUTH_TYPE,
     OIDC_FORCE_HTTPS,
+    OIDC_ALLOW_INSECURE,
   } = Bun.env;
 
   if (!OIDC_ISSUER || !OIDC_CLIENT_ID || !OIDC_REDIRECT_URI || !OIDC_CLIENT_SECRET) {
@@ -29,6 +30,7 @@ export const getOIDCConfig = () => {
     redirect_uri: OIDC_REDIRECT_URI,
     oidc_auth_type: authType,
     force_https: OIDC_FORCE_HTTPS?.toLowerCase() === 'true',
+    allow_insecure: OIDC_ALLOW_INSECURE?.toLowerCase() === 'true',
     scope: OIDC_SCOPE || 'openid profile email',
   };
 };
