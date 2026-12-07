@@ -155,6 +155,7 @@ const oidcRouter = new Elysia()
               role: UserRank.uploader,
               flags: prename && surname ? [] : [UserFlag.needsOnboarding],
               data: {},
+              profiles: [],
               strategy: 'oidc',
               _id: new ObjectId(),
             };

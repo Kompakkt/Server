@@ -236,7 +236,7 @@ const userManagementRouter = new Elysia()
           const fullname = `${prename} ${surname}`;
           const flags = (userdata.flags ?? []).filter(flag => flag !== UserFlag.needsOnboarding);
 
-          const profiles = [...userdata.profiles];
+          const profiles = [...(userdata.profiles ?? [])];
           if (!profiles.some(profile => profile.type === ProfileType.user)) {
             const userProfile = await createNewUserProfile({
               ...userdata,

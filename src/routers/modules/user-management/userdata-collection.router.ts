@@ -64,6 +64,7 @@ const resolveUserDataCollection = async <
 
   const user = structuredClone(userdata);
   if (!user) return status(500, 'Failed to retrieve user data');
+  if (!user.profiles) user.profiles = [];
   if (profileId && !user.profiles.some(profile => profile.profileId === profileId)) {
     return status(403, 'You do not have access to the requested profile data');
   }
