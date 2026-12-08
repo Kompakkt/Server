@@ -12,7 +12,6 @@ import { RouterTags, RouterTagsAsTagObjects } from './routers/tags';
 
 import { migrateUserProfiles } from './jobs/migrate-user-profiles';
 import { migrateInstitutionProfiles } from './jobs/migrate-institution-profiles';
-import { cleanupPersons } from './jobs/cleanup-persons';
 import { decreatePopularityTimer } from './jobs/decrease-popularity-timer';
 import { ensureGaplessLicenses } from './jobs/ensure-gapless-licenses';
 import { ensureSearchIndex } from './jobs/ensure-search-index';
@@ -31,6 +30,7 @@ import { migrateCompilationOnlineFromContents } from './jobs/ensure-compilation-
 import { migrateUserFlags } from './jobs/migrate-user-flags';
 import { backfillProfileOwnerId } from './jobs/backfill-profile-owner-id';
 import { indexPersonalProfiles } from './jobs/index-personal-profiles';
+import { migrateInlineAgents } from './jobs/migrate-inline-agents';
 import { RootDirectory } from './environment';
 import { Configuration } from './configuration';
 
@@ -41,11 +41,9 @@ const jobs = {
   migrateFinishedDraftEntities,
   migrateCompilationOnline,
   migrateCompilationOnlineFromContents,
-  cleanupPersons,
   decreatePopularityTimer,
   ensureDefaultPasswordStrategy,
   ensureGaplessLicenses,
-  ensureSearchIndex,
   ensureSortableProperties,
   ensureUpdatedAt,
   ensureUploadStructure,
@@ -56,6 +54,8 @@ const jobs = {
   migrateUserFlags,
   backfillProfileOwnerId,
   indexPersonalProfiles,
+  migrateInlineAgents,
+  ensureSearchIndex,
 } as const;
 for (const [name, job] of Object.entries(jobs)) {
   log(`Running job ${name}`);
@@ -144,9 +144,6 @@ PluginController.routers$.subscribe(async routerConfigs => {
     .use(
       openapi({
         scalar: {
-          agent: {
-            disabled: true,
-          },
           mcp: {
             disabled: true,
           },
@@ -154,7 +151,9 @@ PluginController.routers$.subscribe(async routerConfigs => {
           telemetry: false,
           showDeveloperTools: 'always',
           withDefaultFonts: false,
-        },
+          // The zod-derived ApiReferenceConfiguration type marks prefault fields
+          // as required; zod applies defaults at runtime, so cast past it.
+        } as never,
         documentation: {
           info: {
             title: 'Kompakkt API',

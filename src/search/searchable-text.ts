@@ -45,9 +45,6 @@ const preparePerson = (person?: IDocument | IPerson | string) =>
     ? {
         name: person.prename + ' ' + person.name,
         profileName: (person as { profileName?: string }).profileName,
-        institutions: Object.values(person.institutions).flatMap(iArr =>
-          iArr?.map(prepareInstitution),
-        ),
       }
     : undefined;
 
@@ -60,7 +57,8 @@ const prepareMetadataEntity = (
     description: entity.description,
     persons: entity.persons.map(preparePerson),
     institutions: entity.institutions.map(prepareInstitution),
-    phyObjs: isDigitalEntity(entity) ? entity.phyObjs.map(prepareMetadataEntity) : undefined,
+    phyObjs:
+      isDigitalEntity(entity) && entity.phyObjs ? [prepareMetadataEntity(entity.phyObjs)] : undefined,
   };
 };
 

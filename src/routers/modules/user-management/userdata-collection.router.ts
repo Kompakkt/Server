@@ -2,34 +2,16 @@
 
 import {
   Collection,
-  IAddressSchema,
   IAnnotationSchema,
-  ICompilationResolvedOnlyEntitiesSchema,
-  ICompilationResolvedSchema,
   ICompilationSchema,
-  IContactSchema,
-  IDigitalEntityResolvedSchema,
   IDigitalEntitySchema,
-  IEntityResolvedOnlyDigitalEntitySchema,
-  IEntityResolvedSchema,
   IEntitySchema,
-  IInstitutionResolvedSchema,
-  IInstitutionSchema,
-  IPersonResolvedSchema,
-  IPersonSchema,
-  IPhysicalEntityResolvedSchema,
   IPhysicalEntitySchema,
-  isAddress,
   isAnnotation,
   isCompilation,
-  isContact,
   isDigitalEntity,
   isEntity,
-  isInstitution,
-  isPerson,
   isPhysicalEntity,
-  isTag,
-  ITagSchema,
   type IDocument,
   type IUserData,
   type UserDataCollectionDocumentType,
@@ -79,8 +61,8 @@ const resolveUserDataCollection = async <
 
     const dataIds = Array.from(new Set(user.data[collection] ?? []))
       .map(entry => {
-        if (!entry) return undefined;
-        return typeof entry === 'string' ? entry : entry._id?.toString();
+        if (!entry || typeof entry !== 'object') return undefined;
+        return (entry as IDocument)._id?.toString();
       })
       .filter((id): id is string => !!id && ObjectId.isValid(id));
     if (dataIds.length === 0) return [];
@@ -168,10 +150,6 @@ const userDataRouterDetail: DocumentDecoration = {
 };
 
 const configuration = {
-  [Collection.address]: {
-    guard: isAddress,
-    schema: IAddressSchema,
-  },
   [Collection.annotation]: {
     guard: isAnnotation,
     schema: IAnnotationSchema,
@@ -179,10 +157,6 @@ const configuration = {
   [Collection.compilation]: {
     guard: isCompilation,
     schema: ICompilationSchema,
-  },
-  [Collection.contact]: {
-    guard: isContact,
-    schema: IContactSchema,
   },
   [Collection.digitalentity]: {
     guard: isDigitalEntity,
@@ -192,21 +166,9 @@ const configuration = {
     guard: isEntity,
     schema: IEntitySchema,
   },
-  [Collection.institution]: {
-    guard: isInstitution,
-    schema: IInstitutionSchema,
-  },
-  [Collection.person]: {
-    guard: isPerson,
-    schema: IPersonSchema,
-  },
   [Collection.physicalentity]: {
     guard: isPhysicalEntity,
     schema: IPhysicalEntitySchema,
-  },
-  [Collection.tag]: {
-    guard: isTag,
-    schema: ITagSchema,
   },
 } as const;
 

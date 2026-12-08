@@ -3,16 +3,11 @@ import type { TSchema } from '@sinclair/typebox';
 import { ObjectId, type Document } from 'mongodb';
 import {
   Collection,
-  IAddressSchema,
   IAnnotationSchema,
   ICompilationSchema,
-  IContactSchema,
   IDigitalEntitySchema,
   IEntitySchema,
-  IInstitutionSchema,
-  IPersonSchema,
   IPhysicalEntitySchema,
-  ITagSchema,
 } from '@kompakkt/common';
 import { collectionMap } from 'src/mongo';
 import { info } from 'src/logger';
@@ -46,16 +41,11 @@ export interface IValidateOptions {
 }
 
 export const collectionSchemaMap: Record<Collection, TSchema> = {
-  [Collection.address]: IAddressSchema,
   [Collection.annotation]: IAnnotationSchema,
   [Collection.compilation]: ICompilationSchema,
-  [Collection.contact]: IContactSchema,
   [Collection.digitalentity]: IDigitalEntitySchema,
   [Collection.entity]: IEntitySchema,
-  [Collection.institution]: IInstitutionSchema,
-  [Collection.person]: IPersonSchema,
   [Collection.physicalentity]: IPhysicalEntitySchema,
-  [Collection.tag]: ITagSchema,
 };
 
 const DEFAULT_LIMIT = 1000;

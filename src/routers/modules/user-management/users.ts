@@ -4,7 +4,6 @@ import {
   ProfileType,
   isDocument,
   type IDocument,
-  type ITag,
   type IUserData,
 } from '@kompakkt/common';
 import type { ProfileReference } from '@kompakkt/common';
@@ -82,7 +81,7 @@ const isBufferObject = (obj: object): obj is BufferObject => {
 };
 
 export const resolveUserDocument = async (
-  docId: string | IDocument | ITag | null | ObjectId | BufferObject,
+  docId: string | object | null | ObjectId | BufferObject,
   collection: Collection,
   depth?: number,
 ) => {
@@ -90,13 +89,13 @@ export const resolveUserDocument = async (
   const query =
     typeof docId === 'string'
       ? { _id: new ObjectId(docId) }
-      : typeof docId === 'object'
-        ? docId instanceof ObjectId
-          ? { _id: docId }
-          : isBufferObject(docId)
-            ? { _id: new ObjectId(docId.buffer) }
-            : { _id: new ObjectId(docId._id.toString()) }
-        : undefined;
+      : docId instanceof ObjectId
+        ? { _id: docId }
+        : isBufferObject(docId)
+          ? { _id: new ObjectId(docId.buffer) }
+          : '_id' in docId && docId._id
+            ? { _id: new ObjectId(String(docId._id)) }
+            : undefined;
   return query ? resolveAny(collection, query, depth) : undefined;
 };
 

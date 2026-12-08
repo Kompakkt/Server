@@ -7,38 +7,26 @@ import {
   type IDigitalEntity,
   type IDocument,
   type IEntity,
-  type IInstitution,
-  type IPerson,
   type IPhysicalEntity,
   type IUserData,
   ProfileType,
   isCompilation,
-  isDigitalEntity,
   isEntity,
-  isInstitution,
-  isPerson,
-  isPhysicalEntity,
   isUnresolved,
 } from '@kompakkt/common';
 import { err, log } from 'src/logger';
 import {
-  addressCollection,
   annotationCollection,
   compilationCollection,
-  contactCollection,
   digitalEntityCollection,
   entityCollection,
-  institutionCollection,
-  personCollection,
   physicalEntityCollection,
   profileCollection,
-  tagCollection,
 } from 'src/mongo';
-import { entitiesCache, resolveCache } from 'src/redis';
+import { entitiesCache } from 'src/redis';
 import type { ServerDocument } from 'src/util/document-with-objectid-type';
 import { MAX_PREVIEW_IMAGE_RESOLUTION, updatePreviewImage } from 'src/util/image-helpers';
 import { stripUser } from 'src/util/userdata-transformation';
-import { makeUserOwnerOf } from '../user-management/users';
 import { HookManager } from './hooks';
 import { saveMetadataFiles } from 'src/util/save-metadata-files';
 import type { AccessField, CreatorField, ProfileReference } from '@kompakkt/common';
@@ -100,16 +88,6 @@ const validateProfileReference = async (
   return { profileId, type };
 };
 
-const flattenRecordArray = (obj?: Record<string, any>): Record<string, IDocument[]> => {
-  if (!obj) return {};
-  return Object.fromEntries(
-    Object.entries(obj).map(([key, value]) => [
-      key,
-      Array.isArray(value) ? value.map(flattenDocument) : [],
-    ]),
-  );
-};
-
 const isDocument = (obj?: unknown) =>
   !!obj && typeof obj === 'object' && !Array.isArray(obj) && Object.hasOwn(obj, '_id');
 
@@ -127,18 +105,6 @@ const flattenRecord = (obj?: Record<string, unknown>): Record<string, IDocument>
 
 const flattenDocument = (obj: (Record<string, any> & IDocument) | string): IDocument => {
   return { _id: typeof obj === 'string' ? obj : obj._id } satisfies IDocument;
-};
-
-const flattenDocumentArray = (
-  arr?: ((Record<string, any> & IDocument) | string)[],
-): IDocument[] => {
-  if (!arr) return [];
-  return arr.map(doc => flattenDocument(doc));
-};
-
-const transformDocument: TransformFn<any> = async <T>(body: ServerDocument<IDocument | T>) => {
-  const asDocument = body as unknown as Partial<T>;
-  return asDocument;
 };
 
 const transformAnnotation: TransformFn<IAnnotation> = async (body, user) => {
@@ -234,6 +200,22 @@ const transformEntity: TransformFn<IEntity> = async (body, user, actingProfile) 
   };
 };
 
+/**
+ * Agents (persons, institutions) are stored inline on their owning metadata
+ * entity. The only cross-document concern left is their associated-profile
+ * reference, which is validated the same way the old standalone transforms did.
+ */
+const validateAgentProfiles = async <T extends { profile?: ProfileReference | null }>(
+  agents: T[] | undefined,
+  expectedType: ProfileType,
+): Promise<T[]> =>
+  Promise.all(
+    (agents ?? []).map(async agent => ({
+      ...agent,
+      profile: (await validateProfileReference(agent.profile, expectedType)) ?? null,
+    })),
+  );
+
 const transformDigitalEntity: TransformFn<IDigitalEntity> = async body => {
   const asDigitalEntity = body as unknown as Partial<IDigitalEntity>;
   return {
@@ -258,11 +240,14 @@ const transformDigitalEntity: TransformFn<IDigitalEntity> = async body => {
     statement: asDigitalEntity.statement ?? '',
     title: asDigitalEntity.title ?? '',
     type: asDigitalEntity.type ?? '',
-    institutions: flattenDocumentArray(asDigitalEntity.institutions),
-    persons: flattenDocumentArray(asDigitalEntity.persons),
-    phyObjs: flattenDocumentArray(asDigitalEntity.phyObjs),
-    tags: flattenDocumentArray(asDigitalEntity.tags),
+    institutions: await validateAgentProfiles(
+      asDigitalEntity.institutions,
+      ProfileType.organization,
+    ),
+    persons: await validateAgentProfiles(asDigitalEntity.persons, ProfileType.user),
+    tags: asDigitalEntity.tags ?? [],
     extensions: asDigitalEntity.extensions ?? {},
+    ...(asDigitalEntity.phyObjs === undefined ? {} : { phyObjs: asDigitalEntity.phyObjs }),
   };
 };
 
@@ -311,73 +296,13 @@ const transformCompilation: TransformFn<ICompilation> = async (body, user, actin
   };
 };
 
-const transformInstitution: TransformFn<IInstitution> = async body => {
-  const asInstitution = body as unknown as Partial<IInstitution>;
-
-  const existing = asInstitution._id
-    ? await institutionCollection.findOne({ _id: new ObjectId(asInstitution._id) })
-    : undefined;
-
-  const combinedAddresses = {
-    ...flattenRecord(existing?.addresses ?? {}),
-    ...flattenRecord(asInstitution.addresses),
-  };
-
-  const profile = await validateProfileReference(asInstitution.profile, ProfileType.organization);
-
-  return {
-    _id: asInstitution._id,
-    addresses: combinedAddresses,
-    name: asInstitution.name,
-    notes: asInstitution.notes,
-    roles: asInstitution.roles,
-    university: asInstitution.university,
-    profile: profile ?? null,
-  };
-};
-
-const transformPerson: TransformFn<IPerson> = async body => {
-  const asPerson = body as unknown as Partial<IPerson>;
-
-  const existing = asPerson._id
-    ? await personCollection.findOne({ _id: new ObjectId(asPerson._id) })
-    : undefined;
-
-  log(
-    `Transforming person ${asPerson._id}`,
-    asPerson.contact_references,
-    flattenRecord(asPerson.contact_references),
-  );
-
-  const combinedContactReferences = {
-    ...flattenRecord(existing?.contact_references ?? {}),
-    ...flattenRecord(asPerson.contact_references),
-  };
-
-  const combinedInstitutions: Record<string, IDocument[]> = flattenRecordArray(
-    existing?.institutions ?? {},
-  );
-  for (const [key, arr] of Object.entries(flattenRecordArray(asPerson.institutions))) {
-    combinedInstitutions[key] = [...(combinedInstitutions[key] ?? []), ...arr];
-  }
-
-  const profile = await validateProfileReference(asPerson.profile, ProfileType.user);
-
-  return {
-    _id: asPerson._id,
-    contact_references: combinedContactReferences,
-    name: asPerson.name,
-    prename: asPerson.prename,
-    roles: asPerson.roles,
-    institutions: combinedInstitutions,
-    profile: profile ?? null,
-  };
-};
-
 const transformPhysicalEntity: TransformFn<IPhysicalEntity> = async body => {
-  const asPhysicalEntity = body as unknown as Partial<IPhysicalEntity>;
+  const asPhysicalEntity = body as unknown as Partial<IPhysicalEntity> & {
+    _id?: string | ObjectId;
+  };
   return {
     _id: asPhysicalEntity._id,
+    __updatedAt: Date.now(),
     biblioRefs: asPhysicalEntity.biblioRefs ?? [],
     description: asPhysicalEntity.description ?? '',
     externalId: asPhysicalEntity.externalId ?? [],
@@ -389,24 +314,25 @@ const transformPhysicalEntity: TransformFn<IPhysicalEntity> = async body => {
     other: asPhysicalEntity.other ?? [],
     title: asPhysicalEntity.title ?? '',
     collection: asPhysicalEntity.collection ?? '',
-    institutions: flattenDocumentArray(asPhysicalEntity.institutions),
-    persons: flattenDocumentArray(asPhysicalEntity.persons),
     dimensions: asPhysicalEntity.dimensions ?? [],
+    institutions: await validateAgentProfiles(
+      asPhysicalEntity.institutions,
+      ProfileType.organization,
+    ),
+    persons: await validateAgentProfiles(asPhysicalEntity.persons, ProfileType.user),
     place: {
       name: asPhysicalEntity.place?.name ?? '',
       geopolarea: asPhysicalEntity.place?.geopolarea ?? '',
-      // TODO: This address is not nested in the frontend or in the database. Should it be?
       address: asPhysicalEntity.place?.address ?? {
-        _id: new ObjectId().toString(),
         building: '',
         city: '',
         country: '',
-        creation_date: 0,
         number: '',
         postcode: '',
         street: '',
       },
     },
+    extensions: asPhysicalEntity.extensions ?? {},
   };
 };
 
@@ -499,10 +425,7 @@ const createSaver = <T extends ServerDocument<T>>(
 };
 
 // TODO: Check strategies against old strategies, to see whats missing from transformers
-const addressSaver = createSaver(addressCollection, transformDocument);
 const annotationSaver = createSaver(annotationCollection, transformAnnotation);
-const contactSaver = createSaver(contactCollection, transformDocument);
-const tagSaver = createSaver(tagCollection, transformDocument);
 
 const compilationSaver = createSaver(
   compilationCollection,
@@ -516,23 +439,7 @@ const compilationSaver = createSaver(
   },
 );
 
-const digitalEntitySaver = createSaver(
-  digitalEntityCollection,
-  transformDigitalEntity,
-  async (obj, userdata) => {
-    if (!isDigitalEntity(obj)) return;
-    return Promise.all([
-      ...Object.values(obj.institutions).map(institution =>
-        institutionSaver(institution, userdata),
-      ),
-      ...Object.values(obj.persons).map(person => personSaver(person, userdata)),
-      ...Object.values(obj.phyObjs).map(physicalEntity =>
-        physicalEntitySaver(physicalEntity, userdata),
-      ),
-      ...Object.values(obj.tags).map(tag => tagSaver(tag, userdata)),
-    ]);
-  },
-);
+const digitalEntitySaver = createSaver(digitalEntityCollection, transformDigitalEntity);
 
 const entitySaver = createSaver(entityCollection, transformEntity, async (obj, userdata) => {
   if (!isEntity(obj)) return;
@@ -542,40 +449,7 @@ const entitySaver = createSaver(entityCollection, transformEntity, async (obj, u
   ]);
 });
 
-const institutionSaver = createSaver(
-  institutionCollection,
-  transformInstitution,
-  async (obj, userdata) => {
-    if (!isInstitution(obj)) return;
-    return Promise.all([
-      ...Object.values(obj.addresses).map(address => addressSaver(address, userdata)),
-    ]);
-  },
-);
-
-const personSaver = createSaver(personCollection, transformPerson, async (obj, userdata) => {
-  if (!isPerson(obj)) return;
-  return Promise.all([
-    ...Object.values(obj.institutions)
-      .flat()
-      .map(institution => institutionSaver(institution, userdata)),
-    ...Object.values(obj.contact_references).map(contact => contactSaver(contact, userdata)),
-  ]);
-});
-
-const physicalEntitySaver = createSaver(
-  physicalEntityCollection,
-  transformPhysicalEntity,
-  async (obj, userdata) => {
-    if (!isPhysicalEntity(obj)) return;
-    return Promise.all([
-      ...Object.values(obj.institutions).map(institution =>
-        institutionSaver(institution, userdata),
-      ),
-      ...Object.values(obj.persons).map(person => personSaver(person, userdata)),
-    ]);
-  },
-);
+const physicalEntitySaver = createSaver(physicalEntityCollection, transformPhysicalEntity);
 
 export const saveHandler = async ({
   collection,
@@ -589,25 +463,15 @@ export const saveHandler = async ({
   actingProfile?: ProfileReference;
 }) => {
   switch (collection) {
-    case Collection.address:
-      return addressSaver(body, userdata);
     case Collection.annotation:
       return annotationSaver(body, userdata);
     case Collection.compilation:
       return compilationSaver(body, userdata, actingProfile);
-    case Collection.contact:
-      return contactSaver(body, userdata);
     case Collection.digitalentity:
       return digitalEntitySaver(body, userdata);
     case Collection.entity:
       return entitySaver(body, userdata, actingProfile);
-    case Collection.institution:
-      return institutionSaver(body, userdata);
-    case Collection.person:
-      return personSaver(body, userdata);
     case Collection.physicalentity:
       return physicalEntitySaver(body, userdata);
-    case Collection.tag:
-      return tagSaver(body, userdata);
   }
 };

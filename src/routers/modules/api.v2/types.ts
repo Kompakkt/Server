@@ -9,7 +9,9 @@ export enum FilterByOptions {
 export const filterByCollection = {
   objects: Collection.entity,
   collections: Collection.compilation,
-  institutions: Collection.institution,
+  // Institutions no longer have their own collection; the entity search index
+  // carries the indexed institution fields.
+  institutions: Collection.entity,
 } as const;
 
 export enum SortOrder {

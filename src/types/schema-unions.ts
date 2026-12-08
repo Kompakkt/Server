@@ -1,22 +1,13 @@
 import {
-  IAddressSchema,
   IAnnotationSchema,
   ICompilationSchema,
-  IContactSchema,
   IDigitalEntitySchema,
   IEntitySchema,
-  IInstitutionSchema,
-  IPersonSchema,
   IPhysicalEntitySchema,
-  ITagSchema,
   IEntityResolvedOnlyDigitalEntitySchema,
   IEntityResolvedSchema,
-  IPersonResolvedSchema,
   ICompilationResolvedOnlyEntitiesSchema,
   ICompilationResolvedSchema,
-  IInstitutionResolvedSchema,
-  IDigitalEntityResolvedSchema,
-  IPhysicalEntityResolvedSchema,
 } from '@kompakkt/common';
 import { t } from 'elysia';
 
@@ -38,28 +29,17 @@ const withProfileId = (schema: Parameters<typeof t.Composite>[0][number]) =>
   t.Composite([schema, t.Object({ profileId: t.Optional(t.String()) })]);
 
 export const AllCollectionsSchemaUnion = t.Union([
-  withProfileId(IAddressSchema),
   withProfileId(IAnnotationSchema),
-  withProfileId(IContactSchema),
-  withProfileId(ITagSchema),
 
   withProfileId(IEntityResolvedSchema),
   withProfileId(IEntityResolvedOnlyDigitalEntitySchema),
   withProfileId(IEntitySchema),
 
-  withProfileId(IPersonResolvedSchema),
-  withProfileId(IPersonSchema),
-
   withProfileId(ICompilationResolvedOnlyEntitiesSchema),
   withProfileId(ICompilationResolvedSchema),
   withProfileId(ICompilationSchema),
 
-  withProfileId(IInstitutionResolvedSchema),
-  withProfileId(IInstitutionSchema),
-
-  withProfileId(IDigitalEntityResolvedSchema),
   withProfileId(IDigitalEntitySchema),
 
-  withProfileId(IPhysicalEntityResolvedSchema),
   withProfileId(IPhysicalEntitySchema),
 ]);

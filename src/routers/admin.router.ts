@@ -430,16 +430,11 @@ const adminRouter = new Elysia()
         body: t.Object({
           collection: t.Optional(
             t.UnionEnum([
-              EntityCollection.address,
               EntityCollection.annotation,
               EntityCollection.compilation,
-              EntityCollection.contact,
               EntityCollection.digitalentity,
               EntityCollection.entity,
-              EntityCollection.institution,
-              EntityCollection.person,
               EntityCollection.physicalentity,
-              EntityCollection.tag,
             ]),
           ),
           limit: t.Optional(t.Number({ minimum: 1, maximum: 10000 })),

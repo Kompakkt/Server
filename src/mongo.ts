@@ -1,17 +1,12 @@
 import type { BinaryLike } from 'node:crypto';
 import { MongoClient, type ObjectId } from 'mongodb';
 import type {
-  IAddress,
   IAnnotation,
   ICompilation,
-  IContact,
   IDigitalEntity,
   IEntity,
-  IInstitution,
   INewsItem,
-  IPerson,
   IPhysicalEntity,
-  ITag,
   IUserData,
 } from '@kompakkt/common';
 import { Collection } from '@kompakkt/common';
@@ -94,6 +89,7 @@ export enum Migrations {
   migrateCompilationOnlineField = 'migrateCompilationOnlineField',
   migrateCompilationOnlineFromContents = 'migrateCompilationOnlineFromContents',
   migrateUserFlags = 'migrateUserFlags',
+  migrateInlineAgents = 'migrateInlineAgents',
 }
 export const migrationCollection = accountsDb.collection<{
   name: Migrations;
@@ -113,20 +109,24 @@ export const newsCollection = accountsDb.collection<ServerDocument<INewsItem>>('
 
 const entitiesDb = db(Configuration.Mongo.RepositoryDB);
 export const entityCollection = entitiesDb.collection<ServerDocument<IEntity>>('entity');
-export const addressCollection = entitiesDb.collection<ServerDocument<IAddress>>('address');
+/** Legacy side collections; only read by the inline-agents migration until they are dropped. */
+export const addressCollection =
+  entitiesDb.collection<ServerDocument<{ value?: string }>>('address');
 export const annotationCollection =
   entitiesDb.collection<ServerDocument<IAnnotation>>('annotation');
 export const compilationCollection =
   entitiesDb.collection<ServerDocument<ICompilation>>('compilation');
-export const contactCollection = entitiesDb.collection<ServerDocument<IContact>>('contact');
+export const contactCollection =
+  entitiesDb.collection<ServerDocument<{ value?: string }>>('contact');
 export const digitalEntityCollection =
   entitiesDb.collection<ServerDocument<IDigitalEntity>>('digitalentity');
 export const institutionCollection =
-  entitiesDb.collection<ServerDocument<IInstitution>>('institution');
-export const personCollection = entitiesDb.collection<ServerDocument<IPerson>>('person');
+  entitiesDb.collection<ServerDocument<Record<string, unknown>>>('institution');
+export const personCollection =
+  entitiesDb.collection<ServerDocument<Record<string, unknown>>>('person');
 export const physicalEntityCollection =
   entitiesDb.collection<ServerDocument<IPhysicalEntity>>('physicalentity');
-export const tagCollection = entitiesDb.collection<ServerDocument<ITag>>('tag');
+export const tagCollection = entitiesDb.collection<ServerDocument<{ value?: string }>>('tag');
 
 entityCollection.createIndex({ 'relatedDigitalEntity._id': 1 });
 followsCollection.createIndex({ follower: 1, following: 1 }, { unique: true }).catch(() => {});
@@ -148,13 +148,8 @@ migrationCollection
 
 export const collectionMap = {
   [Collection.entity]: entityCollection,
-  [Collection.address]: addressCollection,
   [Collection.annotation]: annotationCollection,
   [Collection.compilation]: compilationCollection,
-  [Collection.contact]: contactCollection,
   [Collection.digitalentity]: digitalEntityCollection,
-  [Collection.institution]: institutionCollection,
-  [Collection.person]: personCollection,
   [Collection.physicalentity]: physicalEntityCollection,
-  [Collection.tag]: tagCollection,
 };

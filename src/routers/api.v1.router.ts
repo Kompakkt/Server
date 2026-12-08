@@ -3,32 +3,23 @@ import { ObjectId } from 'mongodb';
 import {
   Collection,
   EntityAccessRole,
-  IAddressSchema,
-  IAnnotationSchema,
   ICompilationResolvedSchema,
   ICompilationSchema,
-  IContactSchema,
-  IDigitalEntitySchema,
   IEntityResolvedSchema,
   IEntitySchema,
   IEntitySettingsSchema,
-  IInstitutionResolvedSchema,
   IInstitutionSchema,
-  IPersonResolvedSchema,
   IPersonSchema,
   IPhysicalEntitySchema,
   type IStrippedUserData,
   IStrippedUserDataSchema,
-  ITagSchema,
   ProfileType,
   UserRank,
   isAnnotation,
-  isInstitution,
-  isPerson,
 } from '@kompakkt/common';
 import { isEntitySettings } from '@kompakkt/common';
 import { err, info, log, warn } from 'src/logger';
-import { collectionMap, entityCollection, userCollection } from 'src/mongo';
+import { collectionMap, digitalEntityCollection, entityCollection, userCollection } from 'src/mongo';
 import { exploreCache } from 'src/redis';
 import { ensureCompilationOnline } from 'src/jobs/ensure-compilation-online';
 import configServer from 'src/server.config';
@@ -38,8 +29,6 @@ import { authService, signInBody } from './handlers/auth.service';
 import { PermissionHelper, permissionService } from './handlers/permission.service';
 import { deleteAny } from './modules/api.v1/deletion-strategies';
 import {
-  findAll,
-  findAllParams,
   findSingleHandler,
   findSingleParams,
 } from './modules/api.v1/find-in-collection';
@@ -53,18 +42,17 @@ import type {
   AccessField,
   AccessFieldEntry,
   CreatorField,
+  IInstitution,
+  IPerson,
   ProfileReference,
 } from '@kompakkt/common';
 import { AllCollectionsSchemaUnion } from 'src/types/schema-unions';
 
 /**
- * If the entity already exists we need to check for owner status
- * We skip this for annotations, since annotation ranking can be changed by owner
- * We check this in the saving strategy instead
- * We also skip this for persons and institutions since their nested content
- * (addresses, contact_references, etc.) can also be updated
+ * Annotations are editable by anyone with access; metadata entities now carry
+ * their agents inline, so editing them requires owner/editor rights.
  */
-const isEditableType = (_e: unknown) => isAnnotation(_e) || isPerson(_e) || isInstitution(_e);
+const isEditableType = (_e: unknown) => isAnnotation(_e);
 
 const apiV1Router = new Elysia().use(configServer).group('/api/v1', app =>
   app
@@ -121,36 +109,80 @@ const apiV1Router = new Elysia().use(configServer).group('/api/v1', app =>
       },
     )
     .get(
-      '/get/findall/:collection',
-      async ({ params, status }) => {
-        const result = await findAll(params).catch(err => {
-          info('Failed getting all documents of collection', { params, err });
-          return undefined;
-        });
-        if (!result) {
-          return status(500, 'Internal server error');
+      '/get/agents',
+      async ({ userdata, status }) => {
+        if (!userdata) return status(401, 'User not authenticated');
+        const user = await userCollection.findOne({ _id: new ObjectId(userdata._id) });
+        if (!user) return status(404, 'Not Found');
+
+        // Agents live inline on the digital entities of documents the user's
+        // profiles can access (or created before profile stamping existed).
+        const profileIds = (user.profiles ?? []).map(profile => profile.profileId);
+        const userIdVariants = [userdata._id.toString(), new ObjectId(userdata._id)];
+        const accessibleEntities = await entityCollection
+          .find({
+            $or: [
+              { 'creator._id': { $in: userIdVariants } },
+              { 'creator.profile.profileId': { $in: profileIds } },
+              { 'access.profile.profileId': { $in: profileIds } },
+              { 'access._id': { $in: userIdVariants } },
+            ],
+          })
+          .project<{ relatedDigitalEntity?: { _id?: unknown } }>({
+            'relatedDigitalEntity._id': 1,
+          })
+          .toArray();
+        const digitalEntityIds = accessibleEntities
+          .map(entity => entity.relatedDigitalEntity?._id)
+          .filter((id): id is string => typeof id === 'string' && ObjectId.isValid(id));
+        if (digitalEntityIds.length === 0) return { persons: [], institutions: [] };
+
+        const digitalEntities = await digitalEntityCollection
+          .find({ _id: { $in: digitalEntityIds.map(id => new ObjectId(id)) } })
+          .project<{ persons?: unknown[]; institutions?: unknown[]; phyObjs?: { persons?: unknown[]; institutions?: unknown[] } | null }>({
+            persons: 1,
+            institutions: 1,
+            'phyObjs.persons': 1,
+            'phyObjs.institutions': 1,
+          })
+          .toArray();
+
+        const seen = new Set<string>();
+        const persons: IPerson[] = [];
+        const institutions: IInstitution[] = [];
+        for (const digitalEntity of digitalEntities) {
+          const agentGroups: Array<Array<Record<string, unknown>>> = [
+            (digitalEntity.persons ?? []) as Array<Record<string, unknown>>,
+            (digitalEntity.institutions ?? []) as Array<Record<string, unknown>>,
+            (digitalEntity.phyObjs?.persons ?? []) as Array<Record<string, unknown>>,
+            (digitalEntity.phyObjs?.institutions ?? []) as Array<Record<string, unknown>>,
+          ];
+          for (const group of agentGroups) {
+            for (const agent of group) {
+              if (!agent || !('_id' in agent)) continue;
+              const id = String(agent._id);
+              if (seen.has(id)) continue;
+              seen.add(id);
+              if ('prename' in agent) persons.push(agent as unknown as IPerson);
+              else if ('university' in agent) institutions.push(agent as unknown as IInstitution);
+            }
+          }
         }
-        return result;
+        return { persons, institutions };
       },
       {
-        params: findAllParams,
         detail: {
-          description: 'Find all documents in a collection',
+          description:
+            'Get the persons and institutions (inline agents) available to the requesting user, aggregated over the digital entities of their accessible entities',
           tags: [RouterTags['API V1']],
         },
         response: {
-          200: t.Union([
-            t.Array(IPersonResolvedSchema, {
-              title: 'IPerson[] fully resolved',
-            }),
-            t.Array(IInstitutionResolvedSchema, {
-              title: 'IInstitution[] fully resolved',
-            }),
-            t.Array(ITagSchema, {
-              title: 'ITag[]',
-            }),
-          ]),
-          500: t.Any(),
+          200: t.Object({
+            persons: t.Array(IPersonSchema),
+            institutions: t.Array(IInstitutionSchema),
+          }),
+          401: t.Any(),
+          404: t.Any(),
         },
       },
     )

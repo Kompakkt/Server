@@ -1,16 +1,11 @@
 import {
   Collection,
-  type IAddress,
   type IAnnotation,
   type ICompilation,
-  type IContact,
   type IDigitalEntity,
   type IDocument,
   type IEntity,
-  type IInstitution,
-  type IPerson,
   type IPhysicalEntity,
-  type ITag,
   type IUserData,
 } from '@kompakkt/common';
 import { info } from 'src/logger';
@@ -40,16 +35,11 @@ const createHookGroup = <T extends ServerDocument<IDocument>>(): Record<
 
 export const HookManager = new (class {
   public readonly hooks = {
-    [Collection.address]: createHookGroup<ServerDocument<IAddress>>(),
     [Collection.annotation]: createHookGroup<ServerDocument<IAnnotation>>(),
     [Collection.compilation]: createHookGroup<ServerDocument<ICompilation>>(),
-    [Collection.contact]: createHookGroup<ServerDocument<IContact>>(),
     [Collection.digitalentity]: createHookGroup<ServerDocument<IDigitalEntity>>(),
     [Collection.entity]: createHookGroup<ServerDocument<IEntity>>(),
-    [Collection.institution]: createHookGroup<ServerDocument<IInstitution>>(),
-    [Collection.person]: createHookGroup<ServerDocument<IPerson>>(),
     [Collection.physicalentity]: createHookGroup<ServerDocument<IPhysicalEntity>>(),
-    [Collection.tag]: createHookGroup<ServerDocument<ITag>>(),
   };
 
   public addHook<T extends ServerDocument<IDocument>>(hook: {

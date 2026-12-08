@@ -64,13 +64,9 @@ export const buildMets = async ({ entity }: { entity: MetsEntity }) => {
   const institutions = digitalEntity.institutions ?? [];
   const files = entity.files ?? [];
 
-  const creators = persons.filter(p =>
-    Object.values(p.roles).some(roles => roles.some(r => r === 'CREATOR' || r === 'DATA_CREATOR')),
-  );
+  const creators = persons.filter(p => p.roles.some(r => r === 'CREATOR' || r === 'DATA_CREATOR'));
 
-  const funderInstitutions = institutions.filter(inst =>
-    Object.values(inst.roles).some(roles => roles.includes('RIGHTS_OWNER')),
-  );
+  const funderInstitutions = institutions.filter(inst => inst.roles.includes('RIGHTS_OWNER'));
 
   const primaryModelFile = files.find(f => entity.processed.raw.includes(f.file_name));
 

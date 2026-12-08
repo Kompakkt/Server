@@ -9,10 +9,6 @@ import {
 import { findParentCompilations, findParentEntities } from 'src/util/cascade-helpers';
 import { searchService } from 'src/search';
 import { injectProfileNames } from 'src/search/profile-names';
-import {
-  reindexEntitiesForInstitutions,
-  reindexEntitiesForPersons,
-} from 'src/search/entity-propagation';
 
 HookManager.addHook({
   collection: Collection.entity,
@@ -102,25 +98,5 @@ HookManager.addHook({
         });
     }
     return digitalEntity;
-  },
-});
-
-HookManager.addHook({
-  collection: Collection.person,
-  type: 'afterSave',
-  callback: async person => {
-    // Metadata changes (e.g. an associated profile) must propagate to the
-    // entity index, which works on resolved entities embedding agent copies.
-    void reindexEntitiesForPersons([person._id.toString()]);
-    return person;
-  },
-});
-
-HookManager.addHook({
-  collection: Collection.institution,
-  type: 'afterSave',
-  callback: async institution => {
-    void reindexEntitiesForInstitutions([institution._id.toString()]);
-    return institution;
   },
 });

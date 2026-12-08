@@ -39,7 +39,6 @@ export const ensureDigitalEntityExtensionData = (
   digitalEntity.type ??= '';
   digitalEntity.persons ??= [];
   digitalEntity.institutions ??= [];
-  digitalEntity.phyObjs ??= [];
 
   return digitalEntity;
 };

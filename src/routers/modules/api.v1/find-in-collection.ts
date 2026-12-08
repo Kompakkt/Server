@@ -6,12 +6,9 @@ import {
   type ICompilation,
   type IUserData,
 } from '@kompakkt/common';
-import type { IDocument } from '@kompakkt/common';
-import { collectionMap } from 'src/mongo';
 import type { ServerDocument } from 'src/util/document-with-objectid-type';
 import {
   RESOLVE_FULL_DEPTH,
-  resolveAny,
   resolveCompilation,
   resolveEntity,
 } from './resolving-strategies';
@@ -76,20 +73,4 @@ export const findSingleHandler = async (
 export const findSingleParams = t.Object({
   collection: t.Enum(Collection),
   identifier: t.String(),
-});
-
-export const findAll = async ({ collection }: { collection: Collection }) => {
-  const allowed = [Collection.person, Collection.institution, Collection.tag] as Collection[];
-  if (!allowed.includes(collection)) return [];
-
-  const docs = await collectionMap[collection].find({}).toArray();
-  const resolved = await Promise.all(docs.map(doc => resolveAny(collection, doc))).then(arr =>
-    arr.filter((v): v is ServerDocument<IDocument> => !!v),
-  );
-
-  return resolved;
-};
-
-export const findAllParams = t.Object({
-  collection: t.Enum(Collection),
 });

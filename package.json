@@ -14,7 +14,7 @@
     "lint:fix": "oxlint --fix",
     "format": "bun fmt",
     "format:check": "bun fmt --check",
-    "update:kompakkt:common": "bun run update-git-dependency.ts -d @kompakkt/common -o Kompakkt -r Common -b main",
+    "update:kompakkt:common": "bun run update-git-dependency.ts -d @kompakkt/common -o Kompakkt -r Common -b breaking-simplify-data-structure",
     "email": "email dev --dir src/emails",
     "generate:openapi": "KOMPAKKT_SERVER_IS_E2E=true bun run packages/openapi-gen/generate.ts",
     "generate:wikibase-client": "bun run src/plugins/wikibase/generate-rest-api-client.ts"
@@ -35,7 +35,7 @@
     "@elysiajs/openapi": "^1.4.16",
     "@elysiajs/server-timing": "^1.4.0",
     "@elysiajs/static": "^1.4.7",
-    "@kompakkt/common": "git+https://github.com/Kompakkt/Common.git#b6deb1638df76cd50e7101267f5f0d28973ec21a",
+    "@kompakkt/common": "git+https://github.com/Kompakkt/Common.git#7b5ea90aecd20b11fab17526bf88cd0d30cf88c4",
     "@react-email/components": "^1.0.11",
     "@react-email/preview-server": "^5.2.10",
     "@react-email/render": "^2.0.5",

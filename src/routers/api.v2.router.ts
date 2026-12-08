@@ -12,7 +12,7 @@ import {
 } from '@kompakkt/common';
 import { makeUserOwnerOf, undoUserOwnerOf } from './modules/user-management/users';
 import { resolveEntity, resolveCompilation } from './modules/api.v1/resolving-strategies';
-import type { CreatorField, ICompilation, ProfileReference } from '@kompakkt/common';
+import type { CreatorField, ICompilation, IDocument, ProfileReference } from '@kompakkt/common';
 import { ObjectId } from 'mongodb';
 import { info, warn } from 'src/logger';
 import { RouterTags } from './tags';
@@ -53,7 +53,7 @@ const apiV2Router = new Elysia().use(configServer).group('/api/v2', app =>
         // TODO: What happens if multiple users are owners only in userdata?
         if (!entity.access) {
           const entityExistsInUserdata = userdata.data.entity?.find(
-            id => !!id && (typeof id === 'string' ? true : !!id?._id),
+            id => !!id && (typeof id === 'string' ? true : !!((id as IDocument)._id)),
           );
           if (!entityExistsInUserdata) {
             return status(400, 'Entity not found in user data');
@@ -217,7 +217,8 @@ const apiV2Router = new Elysia().use(configServer).group('/api/v2', app =>
         const isOwner = currentRole
           ? currentRole === EntityAccessRole.owner
           : (userdata.data.entity?.some(
-              other => docId === (typeof other === 'string' ? other : other?._id?.toString()),
+              other =>
+                docId === (typeof other === 'string' ? other : (other as IDocument)?._id?.toString()),
             ) ?? false);
         if (!isOwner) return status(403, 'You must be an owner to transfer ownership');
 
