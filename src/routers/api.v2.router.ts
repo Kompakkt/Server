@@ -1,5 +1,11 @@
 import { Elysia, t } from 'elysia';
-import { collectionMap, compilationCollection, entityCollection, userCollection } from 'src/mongo';
+import {
+  collectionMap,
+  compilationCollection,
+  digitalEntityCollection,
+  entityCollection,
+  userCollection,
+} from 'src/mongo';
 import configServer from 'src/server.config';
 import { authService } from './handlers/auth.service';
 import {
@@ -9,10 +15,13 @@ import {
   IEntitySchema,
   ICompilationSchema,
   ICompilationResolvedOnlyEntitiesSchema,
+  IInstitutionSchema,
+  IPersonSchema,
 } from '@kompakkt/common';
 import { makeUserOwnerOf, undoUserOwnerOf } from './modules/user-management/users';
 import { resolveEntity, resolveCompilation } from './modules/api.v1/resolving-strategies';
-import type { CreatorField, ICompilation, IDocument, ProfileReference } from '@kompakkt/common';
+import type { CreatorField, ICompilation, IDocument, IInstitution, IPerson, ProfileReference } from '@kompakkt/common';
+import type { AuthUser } from 'src/mongo';
 import { ObjectId } from 'mongodb';
 import { info, warn } from 'src/logger';
 import { RouterTags } from './tags';
@@ -25,6 +34,27 @@ import { saveHandler } from './modules/api.v1/save-to-collection';
 import { deleteAny } from './modules/api.v1/deletion-strategies';
 import { userDataCollectionRouter } from './modules/user-management/userdata-collection.router';
 import { profileRouter } from './modules/user-management/profile.router';
+
+async function getAccessibleDigitalEntityIds(userdata: AuthUser) {
+  const profileIds = (userdata.profiles ?? []).map(profile => profile.profileId);
+  const userIdVariants = [userdata._id.toString(), new ObjectId(userdata._id)];
+  const accessibleEntities = await entityCollection
+    .find({
+      $or: [
+        { 'creator._id': { $in: userIdVariants } },
+        { 'creator.profile.profileId': { $in: profileIds } },
+        { 'access.profile.profileId': { $in: profileIds } },
+        { 'access._id': { $in: userIdVariants } },
+      ],
+    })
+    .project<{ relatedDigitalEntity?: { _id?: unknown } }>({
+      'relatedDigitalEntity._id': 1,
+    })
+    .toArray();
+  return accessibleEntities
+    .map(entity => entity.relatedDigitalEntity?._id)
+    .filter((id): id is string => typeof id === 'string' && ObjectId.isValid(id));
+}
 
 const apiV2Router = new Elysia().use(configServer).group('/api/v2', app =>
   app
@@ -402,6 +432,99 @@ const apiV2Router = new Elysia().use(configServer).group('/api/v2', app =>
           description:
             'Transfers ownership of an entity or compilation to a profile. The current user must own the document under the acting profile; the target user must be linked to the target profile. Transferring to one of the current user own profiles re-scopes their access entry instead of removing it.',
           tags: [RouterTags['API V2']],
+        },
+      },
+    )
+    .get(
+      '/agents',
+      async ({ userdata, status }) => {
+        if (!userdata) return status(401, 'User not authenticated');
+        const user = await userCollection.findOne({ _id: new ObjectId(userdata._id) });
+        if (!user) return status(404, 'Not Found');
+
+        // Agents live inline on the digital entities of documents the user's
+        // profiles can access (or created before profile stamping existed).
+        const digitalEntityIds = await getAccessibleDigitalEntityIds(userdata);
+        if (digitalEntityIds.length === 0) return { persons: [], institutions: [] };
+
+        const digitalEntities = await digitalEntityCollection
+          .find({ _id: { $in: digitalEntityIds.map(id => new ObjectId(id)) } })
+          .project<{ persons?: unknown[]; institutions?: unknown[]; phyObjs?: { persons?: unknown[]; institutions?: unknown[] } | null }>({
+            persons: 1,
+            institutions: 1,
+            'phyObjs.persons': 1,
+            'phyObjs.institutions': 1,
+          })
+          .toArray();
+
+        const seen = new Set<string>();
+        const persons: IPerson[] = [];
+        const institutions: IInstitution[] = [];
+        for (const digitalEntity of digitalEntities) {
+          const agentGroups: Array<Array<Record<string, unknown>>> = [
+            (digitalEntity.persons ?? []) as Array<Record<string, unknown>>,
+            (digitalEntity.institutions ?? []) as Array<Record<string, unknown>>,
+            (digitalEntity.phyObjs?.persons ?? []) as Array<Record<string, unknown>>,
+            (digitalEntity.phyObjs?.institutions ?? []) as Array<Record<string, unknown>>,
+          ];
+          for (const group of agentGroups) {
+            for (const agent of group) {
+              if (!agent || !('_id' in agent)) continue;
+              const id = String(agent._id);
+              if (seen.has(id)) continue;
+              seen.add(id);
+              if ('prename' in agent) persons.push(agent as unknown as IPerson);
+              else if ('university' in agent) institutions.push(agent as unknown as IInstitution);
+            }
+          }
+        }
+        return { persons, institutions };
+      },
+      {
+        detail: {
+          description:
+            'Get the persons and institutions (inline agents) available to the requesting user, aggregated over the digital entities of their accessible entities',
+          tags: [RouterTags['API V2']],
+        },
+        response: {
+          200: t.Object({
+            persons: t.Array(IPersonSchema),
+            institutions: t.Array(IInstitutionSchema),
+          }),
+          401: t.Any(),
+          404: t.Any(),
+        },
+      },
+    )
+    .get(
+      '/tags',
+      async ({ userdata, status }) => {
+        if (!userdata) return status(401, 'User not authenticated');
+        const user = await userCollection.findOne({ _id: new ObjectId(userdata._id) });
+        if (!user) return status(404, 'Not Found');
+
+        // Tags are inline string arrays on the digital entities of documents
+        // the user's profiles can access (or created before profile stamping existed).
+        const digitalEntityIds = await getAccessibleDigitalEntityIds(userdata);
+        if (digitalEntityIds.length === 0) return [];
+
+        const tags = await digitalEntityCollection.distinct('tags', {
+          _id: { $in: digitalEntityIds.map(id => new ObjectId(id)) },
+        });
+        return tags
+          .filter((tag): tag is string => typeof tag === 'string' && tag.length > 0)
+          .sort((a, b) => a.localeCompare(b));
+      },
+      {
+        detail: {
+          description:
+            'Get the tag values available to the requesting user, aggregated over the digital entities of their accessible entities',
+          tags: [RouterTags['API V2']],
+        },
+        response: {
+          200: t.Array(t.String()),
+          401: t.Any(),
+          404: t.Any(),
         },
       },
     )

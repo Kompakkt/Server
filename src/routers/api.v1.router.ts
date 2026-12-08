@@ -8,8 +8,6 @@ import {
   IEntityResolvedSchema,
   IEntitySchema,
   IEntitySettingsSchema,
-  IInstitutionSchema,
-  IPersonSchema,
   IPhysicalEntitySchema,
   type IStrippedUserData,
   IStrippedUserDataSchema,
@@ -105,84 +103,6 @@ const apiV1Router = new Elysia().use(configServer).group('/api/v1', app =>
             ICompilationSchema,
           ]),
           500: t.Any(),
-        },
-      },
-    )
-    .get(
-      '/get/agents',
-      async ({ userdata, status }) => {
-        if (!userdata) return status(401, 'User not authenticated');
-        const user = await userCollection.findOne({ _id: new ObjectId(userdata._id) });
-        if (!user) return status(404, 'Not Found');
-
-        // Agents live inline on the digital entities of documents the user's
-        // profiles can access (or created before profile stamping existed).
-        const profileIds = (user.profiles ?? []).map(profile => profile.profileId);
-        const userIdVariants = [userdata._id.toString(), new ObjectId(userdata._id)];
-        const accessibleEntities = await entityCollection
-          .find({
-            $or: [
-              { 'creator._id': { $in: userIdVariants } },
-              { 'creator.profile.profileId': { $in: profileIds } },
-              { 'access.profile.profileId': { $in: profileIds } },
-              { 'access._id': { $in: userIdVariants } },
-            ],
-          })
-          .project<{ relatedDigitalEntity?: { _id?: unknown } }>({
-            'relatedDigitalEntity._id': 1,
-          })
-          .toArray();
-        const digitalEntityIds = accessibleEntities
-          .map(entity => entity.relatedDigitalEntity?._id)
-          .filter((id): id is string => typeof id === 'string' && ObjectId.isValid(id));
-        if (digitalEntityIds.length === 0) return { persons: [], institutions: [] };
-
-        const digitalEntities = await digitalEntityCollection
-          .find({ _id: { $in: digitalEntityIds.map(id => new ObjectId(id)) } })
-          .project<{ persons?: unknown[]; institutions?: unknown[]; phyObjs?: { persons?: unknown[]; institutions?: unknown[] } | null }>({
-            persons: 1,
-            institutions: 1,
-            'phyObjs.persons': 1,
-            'phyObjs.institutions': 1,
-          })
-          .toArray();
-
-        const seen = new Set<string>();
-        const persons: IPerson[] = [];
-        const institutions: IInstitution[] = [];
-        for (const digitalEntity of digitalEntities) {
-          const agentGroups: Array<Array<Record<string, unknown>>> = [
-            (digitalEntity.persons ?? []) as Array<Record<string, unknown>>,
-            (digitalEntity.institutions ?? []) as Array<Record<string, unknown>>,
-            (digitalEntity.phyObjs?.persons ?? []) as Array<Record<string, unknown>>,
-            (digitalEntity.phyObjs?.institutions ?? []) as Array<Record<string, unknown>>,
-          ];
-          for (const group of agentGroups) {
-            for (const agent of group) {
-              if (!agent || !('_id' in agent)) continue;
-              const id = String(agent._id);
-              if (seen.has(id)) continue;
-              seen.add(id);
-              if ('prename' in agent) persons.push(agent as unknown as IPerson);
-              else if ('university' in agent) institutions.push(agent as unknown as IInstitution);
-            }
-          }
-        }
-        return { persons, institutions };
-      },
-      {
-        detail: {
-          description:
-            'Get the persons and institutions (inline agents) available to the requesting user, aggregated over the digital entities of their accessible entities',
-          tags: [RouterTags['API V1']],
-        },
-        response: {
-          200: t.Object({
-            persons: t.Array(IPersonSchema),
-            institutions: t.Array(IInstitutionSchema),
-          }),
-          401: t.Any(),
-          404: t.Any(),
         },
       },
     )
