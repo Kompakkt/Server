@@ -35,6 +35,10 @@ const Card = ({ title, children }: { title: string; children: React.ReactNode })
       borderRadius: 8,
       padding: 16,
       boxShadow: '0 1px 3px rgba(0,0,0,0.12)',
+      display: 'flex',
+      flexDirection: 'column',
+      maxHeight: 600,
+      overflowY: 'auto',
     }}
   >
     <h2 style={{ margin: '0 0 12px', fontSize: 16, fontWeight: 600 }}>{title}</h2>
@@ -82,6 +86,7 @@ export const DashboardPage = ({ data }: { data: DashboardData }) => (
     }}
   >
     <style>{`
+      body { margin: 0; }
       table { border-collapse: collapse; width: 100%; }
       th, td { text-align: left; padding: 6px 10px; border-bottom: 1px solid #eee; }
       th { font-weight: 600; font-size: 13px; color: #666; }
@@ -128,16 +133,25 @@ export const DashboardPage = ({ data }: { data: DashboardData }) => (
       style={{
         display: 'grid',
         gridTemplateColumns: 'repeat(auto-fit, minmax(360px, 1fr))',
+        gridTemplateRows: 'repeat(auto-fit, minmax(440px, auto))',
         gap: 20,
       }}
     >
       <Card title="Requests per day">
-        <div suppressHydrationWarning style={{ height: 240 }}>
+        <div suppressHydrationWarning style={{ flex: 1, minHeight: 240 }}>
           <ResponsiveContainer width="100%" height="100%">
-            <BarChart data={data.days}>
-              <CartesianGrid strokeDasharray="3 3" vertical={false} />
-              <XAxis dataKey="date" tick={{ fontSize: 11 }} />
-              <YAxis tick={{ fontSize: 11 }} tickFormatter={formatCount} width={44} />
+            <BarChart
+              layout="vertical"
+              data={[...data.days].reverse()}
+            >
+              <CartesianGrid strokeDasharray="3 3" horizontal={false} />
+              <XAxis type="number" tick={{ fontSize: 11 }} tickFormatter={formatCount} />
+              <YAxis
+                type="category"
+                dataKey="date"
+                width={90}
+                tick={{ fontSize: 11 }}
+              />
               <Tooltip formatter={formatCount} />
               <Bar dataKey="requests" fill="#4e79a7" />
             </BarChart>
@@ -146,13 +160,13 @@ export const DashboardPage = ({ data }: { data: DashboardData }) => (
       </Card>
 
       <Card title="Referers">
-        <div suppressHydrationWarning>
+        <div suppressHydrationWarning style={{ flex: 1, minHeight: 240 }}>
           <RefererPie data={data} />
         </div>
       </Card>
 
       <Card title="Browsers">
-        <div suppressHydrationWarning style={{ height: 240 }}>
+        <div suppressHydrationWarning style={{ flex: 1, minHeight: 240 }}>
           <ResponsiveContainer width="100%" height="100%">
             <BarChart
               layout="vertical"
@@ -172,7 +186,7 @@ export const DashboardPage = ({ data }: { data: DashboardData }) => (
       </Card>
 
       <Card title="Operating systems">
-        <div suppressHydrationWarning style={{ height: 240 }}>
+        <div suppressHydrationWarning style={{ flex: 1, minHeight: 240 }}>
           <ResponsiveContainer width="100%" height="100%">
             <BarChart
               layout="vertical"
@@ -189,14 +203,15 @@ export const DashboardPage = ({ data }: { data: DashboardData }) => (
       </Card>
 
       <Card title="Status codes">
-        <div suppressHydrationWarning style={{ height: 240 }}>
+        <div suppressHydrationWarning style={{ flex: 1, minHeight: 240 }}>
           <ResponsiveContainer width="100%" height="100%">
             <BarChart
+              layout="vertical"
               data={data.statuses.map(entry => ({ name: entry.status, count: entry.count }))}
             >
-              <CartesianGrid strokeDasharray="3 3" vertical={false} />
-              <XAxis dataKey="name" tick={{ fontSize: 11 }} />
-              <YAxis tick={{ fontSize: 11 }} tickFormatter={formatCount} width={44} />
+              <CartesianGrid strokeDasharray="3 3" horizontal={false} />
+              <XAxis type="number" tick={{ fontSize: 11 }} tickFormatter={formatCount} />
+              <YAxis type="category" dataKey="name" width={60} tick={{ fontSize: 11 }} />
               <Tooltip formatter={formatCount} />
               <Bar dataKey="count" fill="#b07aa1" />
             </BarChart>
