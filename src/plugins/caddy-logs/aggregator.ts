@@ -1,6 +1,6 @@
 import { err } from 'src/logger';
 import { DashboardAggregator, type DashboardData } from './aggregate';
-import { ingestRolledLogs, loadStoredDays } from './ingest';
+import { ingestRolledLogs, loadStoredFiles } from './ingest';
 import { readNewEntries } from './parser';
 
 export type {
@@ -11,29 +11,42 @@ export type {
   UserAgentCount,
 } from './aggregate';
 
+// Rolled gz logs live in MongoDB and each stored file's days are folded into
+// memory at most once per process; the live access log is re-parsed from
+// scratch after every server reload.
+const REFRESH_INTERVAL_MS = 10 * 60 * 1000;
 let aggregator: DashboardAggregator | undefined;
-let storedDaysLoaded: Promise<void> | undefined;
+let refreshPromise: Promise<void> | undefined;
+let lastRefresh = 0;
+const foldedFiles = new Set<string>();
 
-// Rolled gz logs live in MongoDB and are folded into memory once per process;
-// the live access log is re-parsed from scratch after every server reload.
-const ensureStoredDays = () => {
-  storedDaysLoaded ??= (async () => {
+const refreshStoredDays = () => {
+  refreshPromise ??= (async () => {
     await ingestRolledLogs();
-    const days = await loadStoredDays();
+    const documents = await loadStoredFiles();
     aggregator ??= new DashboardAggregator();
-    for (const day of days) aggregator.addStoredDay(day);
-  })().catch(error => {
-    storedDaysLoaded = undefined;
-    err('Failed to load stored caddy log aggregates', error);
-  });
-  return storedDaysLoaded;
+    for (const document of documents) {
+      if (foldedFiles.has(document._id)) continue;
+      foldedFiles.add(document._id);
+      for (const day of document.days ?? []) aggregator.addStoredDay(day);
+    }
+    lastRefresh = Date.now();
+  })()
+    .catch(error => {
+      err('Failed to refresh stored caddy log aggregates', error);
+    })
+    .finally(() => {
+      refreshPromise = undefined;
+    });
+  return refreshPromise;
 };
 
 // Parses any newly appended log lines and folds them into a single running
-// aggregate. Between calls only fresh bytes of the plain log are read.
+// aggregate. Between calls only fresh bytes of the plain log are read; rolled
+// gz files are re-ingested at most once per refresh interval.
 export const getDashboardData = async (): Promise<DashboardData> => {
   aggregator ??= new DashboardAggregator();
-  await ensureStoredDays();
+  if (Date.now() - lastRefresh >= REFRESH_INTERVAL_MS) await refreshStoredDays();
   for (const entry of await readNewEntries()) aggregator.add(entry);
   return aggregator.snapshot();
 };

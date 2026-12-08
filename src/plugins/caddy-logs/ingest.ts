@@ -10,7 +10,7 @@ export type IngestOptions = {
   database?: string;
 };
 
-type StoredLogFile = {
+export type StoredLogFile = {
   _id: string;
   size: number;
   lastModified: number;
@@ -89,7 +89,7 @@ export const ingestRolledLogs = async (options?: IngestOptions): Promise<StoredD
   return days;
 };
 
-export const loadStoredDays = async (database = 'caddylogs'): Promise<StoredDay[]> => {
+export const loadStoredFiles = async (database = 'caddylogs'): Promise<StoredLogFile[]> => {
   const documents = await filesCollection(database).find().toArray();
-  return documents.flatMap(document => document.days ?? []);
+  return documents;
 };

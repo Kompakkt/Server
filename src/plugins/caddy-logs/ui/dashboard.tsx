@@ -107,7 +107,7 @@ export const DashboardPage = ({ data }: { data: DashboardData }) => (
       </div>
       <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
         <span style={{ fontSize: 12, color: '#888' }}>
-          Updated {new Date(data.generatedAt).toLocaleTimeString('en-GB')}
+          Data as of {new Date(data.generatedAt).toLocaleString('en-GB')}
         </span>
         <button
           type="button"
