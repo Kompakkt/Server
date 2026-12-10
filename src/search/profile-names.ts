@@ -11,7 +11,7 @@ type AgentDocument = {
 type MetadataEntityLike = {
   persons?: unknown[];
   institutions?: unknown[];
-  phyObjs?: unknown[];
+  phyObjs?: unknown;
 };
 
 const collectAgentsFromMetadataEntity = (entity: unknown, agents: AgentDocument[]) => {
@@ -22,7 +22,11 @@ const collectAgentsFromMetadataEntity = (entity: unknown, agents: AgentDocument[
   for (const agent of [...(persons ?? []), ...(institutions ?? [])]) {
     if (agent && typeof agent === 'object') agents.push(agent as AgentDocument);
   }
-  for (const phyObj of (phyObjs ?? []) as MetadataEntityLike[]) {
+  // phyObjs is a single inline object since the agent inlining; tolerate a
+  // legacy array shape defensively.
+  const phyObjsRaw = phyObjs;
+  const phyObjsList = Array.isArray(phyObjsRaw) ? phyObjsRaw : phyObjsRaw ? [phyObjsRaw] : [];
+  for (const phyObj of phyObjsList as MetadataEntityLike[]) {
     if (!phyObj || typeof phyObj !== 'object') continue;
     for (const agent of [...(phyObj.persons ?? []), ...(phyObj.institutions ?? [])]) {
       if (agent && typeof agent === 'object') agents.push(agent as AgentDocument);

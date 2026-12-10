@@ -225,7 +225,7 @@ export class RediSearchService {
           } else {
             await this.#writeDocument(collection, document, type === 'update');
           }
-          log(`Processed search ${type} for ${collection}/${docId}`);
+          //log(`Processed search ${type} for ${collection}/${docId}`);
         } catch (error) {
           err(`Failed to process search ${type} for ${collection}/${docId}:`, error);
         }

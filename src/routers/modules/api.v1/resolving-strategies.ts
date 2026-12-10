@@ -98,9 +98,9 @@ const resolveDocument = async <T extends ServerDocument<T>>(
       ? obj
       : undefined;
   if (!entity) {
-    log(
+    /*log(
       `Resolve diagnostics: resolveDocument(${collection.collectionName}, ${JSON.stringify(obj)}) resolved to nothing`,
-    );
+    );*/
   }
   return entity || undefined;
 };
@@ -141,9 +141,9 @@ const createResolver = <T extends ServerDocument<T>>(
       }));
 
     if (!entity) {
-      log(
+      /*log(
         `Resolve diagnostics: createResolver(${collection.collectionName}) returning undefined for ${JSON.stringify(obj)}`,
-      );
+        );*/
       return undefined;
     }
 
