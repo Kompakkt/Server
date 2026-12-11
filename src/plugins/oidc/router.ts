@@ -5,6 +5,7 @@ import { UserFlag, UserRank } from '@kompakkt/common';
 import { err, log } from 'src/logger';
 import { type AuthUser, userCollection } from 'src/mongo';
 import configServer from 'src/server.config';
+import { ssoPopupResponse } from 'src/util/sso-popup-response';
 import { getOIDCConfig } from './config';
 
 const getClientConfig = async () => {
@@ -70,7 +71,11 @@ const oidcRouter = new Elysia()
   )
   .get(
     '/oidc/login',
-    async ({ redirect, cookie: { oidc_state, oidc_code_verifier } }) => {
+    async ({
+      redirect,
+      query: { popup },
+      cookie: { oidc_state, oidc_code_verifier, oidc_popup },
+    }) => {
       const config = await getClientConfig();
       const oidcConfig = getOIDCConfig();
 
@@ -80,6 +85,8 @@ const oidcRouter = new Elysia()
 
       oidc_state.set({ value: state, path: '/', httpOnly: true, maxAge: 300 });
       oidc_code_verifier.set({ value: code_verifier, path: '/', httpOnly: true, maxAge: 300 });
+      if (popup) oidc_popup.set({ value: '1', path: '/', httpOnly: true, maxAge: 300 });
+      else oidc_popup.remove();
 
       const parameters: Record<string, string> = {
         redirect_uri: oidcConfig.redirect_uri,
@@ -93,12 +100,15 @@ const oidcRouter = new Elysia()
       return redirect(redirectTo.href);
     },
     {
+      query: t.Object({ popup: t.Optional(t.String()) }),
       cookie: t.Object({
         oidc_state: t.Optional(t.String()),
         oidc_code_verifier: t.Optional(t.String()),
+        oidc_popup: t.Optional(t.String()),
       }),
       detail: {
-        description: 'Initiates OIDC authentication flow',
+        description:
+          'Initiates OIDC authentication flow. Pass ?popup=1 to receive the result as a postMessage popup callback instead of a redirect to the homepage.',
         tags: [oidcRouterTag],
       },
     },
@@ -109,9 +119,13 @@ const oidcRouter = new Elysia()
       redirect,
       status,
       request,
-      cookie: { auth, oidc_state, oidc_code_verifier },
+      cookie: { auth, oidc_state, oidc_code_verifier, oidc_popup },
       jwt,
     }) => {
+      const isPopup = oidc_popup?.value === '1';
+      const fail = (code: number, message: string) =>
+        isPopup ? ssoPopupResponse('error', undefined, message) : status(code, message);
+
       try {
         const config = await getClientConfig();
         const oidcConfig = getOIDCConfig();
@@ -135,7 +149,7 @@ const oidcRouter = new Elysia()
         const username = (userinfo.preferred_username as string) || email;
 
         if (!email || !username) {
-          return status(401, 'Failed to extract user information from OIDC provider');
+          return fail(401, 'Failed to extract user information from OIDC provider');
         }
 
         const userdata = await (async () => {
@@ -167,17 +181,20 @@ const oidcRouter = new Elysia()
           return resolvedUser;
         })();
 
-        if (!userdata) return status(500, 'Failed to retrieve or create user');
+        if (!userdata) return fail(500, 'Failed to retrieve or create user');
 
         const origin = request.headers.get('origin') ?? '';
         const isLocalhost = origin.includes('localhost') || origin.includes('127.0.0.1');
 
+        const token = await jwt.sign({
+          username: userdata.username,
+          _id: userdata._id.toString(),
+          tokenVersion: (userdata as AuthUser).tokenVersion ?? 0,
+          freshLoginAt: Date.now(),
+        });
+
         auth.set({
-          value: await jwt.sign({
-            username: userdata.username,
-            _id: userdata._id.toString(),
-            tokenVersion: (userdata as AuthUser).tokenVersion ?? 0,
-          }),
+          value: token,
           path: '/',
           httpOnly: true,
           sameSite: isLocalhost ? 'none' : 'lax',
@@ -187,6 +204,9 @@ const oidcRouter = new Elysia()
         // Cleanup OIDC cookies
         oidc_state.remove();
         oidc_code_verifier.remove();
+        oidc_popup.remove();
+
+        if (isPopup) return ssoPopupResponse('success', token);
 
         return redirect('/');
       } catch (error) {
@@ -197,13 +217,14 @@ const oidcRouter = new Elysia()
           err('Error cause:', (error as any).cause);
           err('Full error object:', JSON.stringify(error, Object.getOwnPropertyNames(error), 2));
         }
-        return status(401, 'Authentication failed');
+        return fail(401, 'Authentication failed');
       }
     },
     {
       cookie: t.Object({
         oidc_code_verifier: t.Optional(t.String()),
         oidc_state: t.Optional(t.String()),
+        oidc_popup: t.Optional(t.String()),
       }),
       query: t.Object({
         code: t.Optional(t.String()),

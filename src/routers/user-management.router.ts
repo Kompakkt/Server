@@ -54,6 +54,7 @@ const userManagementRouter = new Elysia()
             username: userdata.username,
             _id: userdata._id.toString(),
             tokenVersion: (userdata as AuthUser).tokenVersion ?? 0,
+            freshLoginAt: Date.now(),
           });
           auth.set({
             value: token,

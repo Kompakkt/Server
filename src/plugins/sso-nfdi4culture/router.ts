@@ -7,9 +7,12 @@ import configServer from 'src/server.config';
 import { getSAMLConfig } from './config';
 import { samlProfileToUser } from './saml';
 import { createNewUserProfile } from 'src/util/create-new-user-profile';
+import { ssoPopupResponse } from 'src/util/sso-popup-response';
 import { pluginCache } from 'src/redis';
 
 export const SSONFDI4CultureRouterTag = 'SSO NFDI4Culture';
+
+const SAML_POPUP_RELAY_STATE = 'popup';
 
 const hintForSamlValidationError = (message: string) => {
   if (message.includes('Invalid document signature')) {
@@ -39,12 +42,16 @@ const handleSAMLCallback = async ({
   jwt,
 }: {
   redirect: (url: string) => Response;
-  body: { SAMLResponse: string };
+  body: { SAMLResponse: string; RelayState?: string };
   status: (code: number, message?: string) => any;
   request: Request;
   cookie: Record<string, Cookie<unknown>>;
   jwt: { sign: (payload: any) => any };
 }) => {
+  const isPopup = body.RelayState === SAML_POPUP_RELAY_STATE;
+  const fail = (code: number, message: string) =>
+    isPopup ? ssoPopupResponse('error', undefined, message) : status(code, message);
+
   const samlService = await getSAMLConfig()
     .then(config => new SAML(config))
     .catch((configError: unknown) => {
@@ -52,7 +59,7 @@ const handleSAMLCallback = async ({
       return null;
     });
   if (!samlService) {
-    return status(
+    return fail(
       503,
       'SAML plugin is not configured correctly. Check the SAML_* environment variables and that SAML_KEY_PATH and SAML_CERT_PATH are readable.',
     );
@@ -67,12 +74,12 @@ const handleSAMLCallback = async ({
     const message =
       validation.error instanceof Error ? validation.error.message : String(validation.error);
     const hint = hintForSamlValidationError(message);
-    return status(502, `SAML response validation failed: ${message}${hint ? `. ${hint}` : ''}`);
+    return fail(502, `SAML response validation failed: ${message}${hint ? `. ${hint}` : ''}`);
   }
-  if (!validation.result || !validation.result.profile) return status(401, 'Invalid SAML response');
+  if (!validation.result || !validation.result.profile) return fail(401, 'Invalid SAML response');
 
   const user = samlProfileToUser(validation.result.profile);
-  if (!user) return status(401, 'Failed to extract user from SAML response');
+  if (!user) return fail(401, 'Failed to extract user from SAML response');
 
   const { username, mail, strategy } = user;
 
@@ -82,12 +89,12 @@ const handleSAMLCallback = async ({
     const resolvedUser = await userCollection.findOne({ username, mail, strategy });
     if (!resolvedUser) {
       log(`${user.fullname} is not registered yet. Creating new account...`);
-      const userProfile = await createNewUserProfile(user).catch(err => {
-        warn('Error creating user profile for new user:', err);
+      const userProfile = await createNewUserProfile(user).catch(profileError => {
+        warn('Error creating user profile for new user:', profileError);
         return null;
       });
       if (!userProfile) {
-        return status(500, 'Failed creating user profile');
+        return null;
       }
       user.profiles.push(userProfile);
 
@@ -96,33 +103,38 @@ const handleSAMLCallback = async ({
         _id: new ObjectId(),
       });
       if (!insertResult.acknowledged) {
-        return false;
+        return null;
       }
 
       const insertedUser = await userCollection.findOne({ _id: insertResult.insertedId });
       if (!insertedUser) {
-        return false;
+        return null;
       }
       return insertedUser;
     }
     return resolvedUser;
   })();
-  if (!userdata) return status(500, 'Failed to retrieve or create user');
+  if (!userdata) return fail(500, 'Failed to retrieve or create user');
 
   const origin = request.headers.get('origin') ?? '';
   const isLocalhost = origin.includes('localhost') || origin.includes('127.0.0.1');
 
+  const token = await jwt.sign({
+    username: userdata.username,
+    _id: userdata._id.toString(),
+    tokenVersion: userdata.tokenVersion ?? 0,
+    freshLoginAt: Date.now(),
+  });
+
   auth.set({
-    value: await jwt.sign({
-      username: userdata.username,
-      _id: userdata._id.toString(),
-      tokenVersion: userdata.tokenVersion ?? 0,
-    }),
+    value: token,
     path: '/',
     httpOnly: true,
     sameSite: isLocalhost ? 'none' : 'lax',
     secure: isLocalhost ? true : undefined,
   });
+
+  if (isPopup) return ssoPopupResponse('success', token);
 
   return redirect('/');
 };
@@ -226,21 +238,23 @@ const ssoNFDI4CultureRouter = new Elysia()
   )
   .get(
     '/sso-nfdi4culture/saml',
-    async ({ redirect }) => {
+    async ({ redirect, query: { popup } }) => {
       const samlService = new SAML(await getSAMLConfig());
-      const authUrl = await samlService.getAuthorizeUrlAsync('', '', {});
+      const relayState = popup ? SAML_POPUP_RELAY_STATE : '';
+      const authUrl = await samlService.getAuthorizeUrlAsync(relayState, '', {});
       return redirect(authUrl);
     },
     {
+      query: t.Object({ popup: t.Optional(t.String()) }),
       detail: {
         tags: [SSONFDI4CultureRouterTag],
         description:
-          "Initiates the SAML authentication flow by redirecting the user to the Identity Provider's login page.",
+          "Initiates the SAML authentication flow by redirecting the user to the Identity Provider's login page. Pass ?popup=1 to receive the result as a postMessage popup callback instead of a redirect to the homepage.",
       },
     },
   )
   .post('/user-management/auth/saml/callback', async context => await handleSAMLCallback(context), {
-    body: t.Object({ SAMLResponse: t.String() }),
+    body: t.Object({ SAMLResponse: t.String(), RelayState: t.Optional(t.String()) }),
     detail: {
       tags: [SSONFDI4CultureRouterTag],
       description:
@@ -248,7 +262,7 @@ const ssoNFDI4CultureRouter = new Elysia()
     },
   })
   .post('/sso-nfdi4culture/saml/callback', async context => await handleSAMLCallback(context), {
-    body: t.Object({ SAMLResponse: t.String() }),
+    body: t.Object({ SAMLResponse: t.String(), RelayState: t.Optional(t.String()) }),
     detail: {
       tags: [SSONFDI4CultureRouterTag],
       description:

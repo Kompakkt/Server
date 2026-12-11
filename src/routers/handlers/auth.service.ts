@@ -37,6 +37,9 @@ export const isStrategyParams = (data: unknown): data is StrategyParams => {
   );
 };
 
+const STEP_UP_WINDOW_MS =
+  (parseInt(Bun.env.AUTH_STEP_UP_WINDOW_SECONDS ?? '300', 10) || 300) * 1000;
+
 export const authService = new Elysia({ name: 'authService' })
   .use(configServer)
   .resolve(
@@ -50,6 +53,7 @@ export const authService = new Elysia({ name: 'authService' })
       isLoggedIn: boolean;
       isAdmin: boolean;
       extractedJwt: string | undefined;
+      freshLoginAt: number | undefined;
     }> => {
       const token = (() => {
         const token = authorization?.replace('Bearer ', '')?.trim();
@@ -61,25 +65,45 @@ export const authService = new Elysia({ name: 'authService' })
 
       const result = await jwt.verify(token);
       if (!result) {
-        return { userdata: undefined, isLoggedIn: false, isAdmin: false, extractedJwt: undefined };
+        return {
+          userdata: undefined,
+          isLoggedIn: false,
+          isAdmin: false,
+          extractedJwt: undefined,
+          freshLoginAt: undefined,
+        };
       }
-      const { username, _id, tokenVersion } = result as {
+      const { username, _id, tokenVersion, freshLoginAt } = result as {
         username: string;
         _id: string;
         tokenVersion?: number;
+        freshLoginAt?: number;
       };
       const user = await userCollection.findOne({ username, _id: new ObjectId(_id) });
       if (!user) {
-        return { userdata: undefined, isLoggedIn: false, isAdmin: false, extractedJwt: undefined };
+        return {
+          userdata: undefined,
+          isLoggedIn: false,
+          isAdmin: false,
+          extractedJwt: undefined,
+          freshLoginAt: undefined,
+        };
       }
       if ((user.tokenVersion ?? 0) !== (tokenVersion ?? 0)) {
-        return { userdata: undefined, isLoggedIn: false, isAdmin: false, extractedJwt: undefined };
+        return {
+          userdata: undefined,
+          isLoggedIn: false,
+          isAdmin: false,
+          extractedJwt: undefined,
+          freshLoginAt: undefined,
+        };
       }
       return {
         userdata: user,
         isLoggedIn: true,
         isAdmin: user.role === UserRank.admin,
         extractedJwt: token,
+        freshLoginAt: typeof freshLoginAt === 'number' ? freshLoginAt : undefined,
       };
     },
   )
@@ -120,18 +144,22 @@ export const authService = new Elysia({ name: 'authService' })
         return;
       },
     },
-    verifyLoginData: {
-      resolve: async ({ status, body, params, useAuthController }) => {
-        if (!isSignInBody(body)) return status('Forbidden', 'Invalid sign-in data');
-        if (!body?.username || !body?.password)
-          return status('Forbidden', 'Missing username or password');
-        const strategy =
-          'strategy' in params && typeof params.strategy === 'string' ? params.strategy : undefined;
-
-        const authResult = await useAuthController(body, strategy);
-        if (authResult instanceof Error) {
-          log(`Failed login attempt for user ${body.username} using strategy ${strategy}`);
-          return status('Forbidden', 'Invalid username or password');
+    verifyStepUp: {
+      resolve: async ({ status, body, userdata, freshLoginAt, useAuthController }) => {
+        if (isSignInBody(body) && body.username && body.password) {
+          const authResult = await useAuthController(body);
+          if (authResult instanceof Error) {
+            log(`Failed login attempt for user ${body.username} while re-verifying credentials`);
+            return status('Forbidden', 'Invalid username or password');
+          }
+          return;
+        }
+        if (!userdata) return status('Forbidden', 'You must be logged in to access this resource');
+        if (!freshLoginAt || Date.now() - freshLoginAt > STEP_UP_WINDOW_MS) {
+          return status(
+            'Forbidden',
+            'Recent authentication required. Re-authenticate to continue.',
+          );
         }
         return;
       },

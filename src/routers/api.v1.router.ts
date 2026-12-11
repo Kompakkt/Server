@@ -17,7 +17,12 @@ import {
 } from '@kompakkt/common';
 import { isEntitySettings } from '@kompakkt/common';
 import { err, info, log, warn } from 'src/logger';
-import { collectionMap, digitalEntityCollection, entityCollection, userCollection } from 'src/mongo';
+import {
+  collectionMap,
+  digitalEntityCollection,
+  entityCollection,
+  userCollection,
+} from 'src/mongo';
 import { exploreCache } from 'src/redis';
 import { ensureCompilationOnline } from 'src/jobs/ensure-compilation-online';
 import configServer from 'src/server.config';
@@ -26,10 +31,7 @@ import { MAX_PREVIEW_IMAGE_RESOLUTION, updatePreviewImage } from 'src/util/image
 import { authService, signInBody } from './handlers/auth.service';
 import { PermissionHelper, permissionService } from './handlers/permission.service';
 import { deleteAny } from './modules/api.v1/deletion-strategies';
-import {
-  findSingleHandler,
-  findSingleParams,
-} from './modules/api.v1/find-in-collection';
+import { findSingleHandler, findSingleParams } from './modules/api.v1/find-in-collection';
 import { resolveAny } from './modules/api.v1/resolving-strategies';
 import { saveHandler } from './modules/api.v1/save-to-collection';
 import { increasePopularity } from './modules/api.v2/increase-popularity';
@@ -144,7 +146,7 @@ const apiV1Router = new Elysia().use(configServer).group('/api/v1', app =>
     )
     .post(
       '/post/remove/:collection/:identifier',
-      async ({ status, params: { collection, identifier }, body: { username }, userdata }) => {
+      async ({ status, params: { collection, identifier }, body, userdata }) => {
         const _id = ObjectId.isValid(identifier) ? new ObjectId(identifier).toString() : identifier;
 
         if (!userdata) return status(403, 'User not authenticated');
@@ -153,7 +155,7 @@ const apiV1Router = new Elysia().use(configServer).group('/api/v1', app =>
         });
         if (!user) return status(404, 'Not Found');
 
-        if (user.username !== username) {
+        if (body?.username && user.username !== body.username) {
           err('Entity removal failed due to username & session not matching');
           return status(403, 'Input username does not match username with current sessionID');
         }
@@ -176,8 +178,8 @@ const apiV1Router = new Elysia().use(configServer).group('/api/v1', app =>
           collection: t.Enum(Collection),
           identifier: t.String(),
         }),
-        body: signInBody,
-        verifyLoginData: true,
+        body: t.Optional(signInBody),
+        verifyStepUp: true,
         hasRole: EntityAccessRole.owner,
         detail: {
           description: 'Remove an entity from a collection',
