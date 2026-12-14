@@ -8,7 +8,6 @@ import { getSAMLConfig } from './config';
 import { samlProfileToUser } from './saml';
 import { createNewUserProfile } from 'src/util/create-new-user-profile';
 import { ssoPopupResponse } from 'src/util/sso-popup-response';
-import { pluginCache } from 'src/redis';
 
 export const SSONFDI4CultureRouterTag = 'SSO NFDI4Culture';
 
@@ -141,55 +140,6 @@ const handleSAMLCallback = async ({
 
 const ssoNFDI4CultureRouter = new Elysia()
   .use(configServer)
-  .get(
-    '/sso-nfdi4culture/actions/register',
-    async ({ query: { token, action }, status }) => {
-      try {
-        const decoded = Buffer.from(action, 'base64').toString('utf-8');
-        const parsed = JSON.parse(decoded);
-        if (typeof parsed !== 'object' || parsed === null) {
-          throw new Error('Parsed action is not an object');
-        }
-      } catch {
-        return status(400, 'Invalid action format. Must be a Base64 encoded JSON string.');
-      }
-
-      await pluginCache.set(`sso-nfdi4culture::action::${token}`, action, 3600);
-      return { status: 'OK', message: `Action registered for token ${token}` };
-    },
-    {
-      query: t.Object({
-        token: t.String(),
-        action: t.String(),
-      }),
-      detail: {
-        tags: [SSONFDI4CultureRouterTag],
-        description:
-          'Registers an action for a given token, which can be retrieved later. The action must be a Base64 encoded JSON string. Used internally for handling user intention during the SAML authentication flow.',
-      },
-    },
-  )
-  .get(
-    '/sso-nfdi4culture/actions/retrieve',
-    async ({ query: { token }, status }) => {
-      const action = await pluginCache.get<string>(`sso-nfdi4culture::action::${token}`);
-      if (!action) {
-        return status(404, 'No action found for the provided token');
-      }
-      await pluginCache.del(`sso-nfdi4culture::action::${token}`);
-      return { status: 'OK', action };
-    },
-    {
-      query: t.Object({
-        token: t.String(),
-      }),
-      detail: {
-        tags: [SSONFDI4CultureRouterTag],
-        description:
-          "Retrieves and deletes the action associated with the given token. Used internally after the SAML authentication flow to determine the user's intended action.",
-      },
-    },
-  )
   .get(
     '/sso-nfdi4culture/saml/health',
     async ({ status }) => {
