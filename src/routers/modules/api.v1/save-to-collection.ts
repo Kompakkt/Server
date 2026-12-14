@@ -160,7 +160,7 @@ const transformEntity: TransformFn<IEntity> = async (body, user, actingProfile) 
     __updatedAt: Date.now(),
     __normalizedName: name.toLowerCase(),
     __annotationCount: Object.keys(asEntity.annotations || {}).length,
-    __downloadable: asEntity.__downloadable ?? asEntity.options?.allowDownload ?? false,
+    __downloadable: asEntity.options?.allowDownload ?? false,
     __licenses:
       digitalEntity && 'licence' in digitalEntity
         ? [digitalEntity.licence]
