@@ -8,7 +8,6 @@ import {
   Migrations,
 } from 'src/mongo';
 import { HookManager } from 'src/routers/modules/api.v1/hooks';
-import { exploreCache } from 'src/redis';
 import type { ServerDocument } from 'src/util/document-with-objectid-type';
 
 const extractContainedEntityIds = (compilation: {
@@ -59,7 +58,6 @@ export const ensureCompilationOnline = async (
   log(
     `Compilation ${compilation._id.toString()} has no publicly visible entities, unpublishing it`,
   );
-  void exploreCache.flush();
   // TODO: Notify the owner in the frontend that their compilation was unpublished; needs a notification pattern
   return true;
 };

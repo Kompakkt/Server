@@ -2,7 +2,7 @@ import { Collection, type ICompilation, type IEntity, type IPublicProfile } from
 import { ObjectId } from 'mongodb';
 import { setImmediate } from 'node:timers';
 import { err, log, warn } from 'src/logger';
-import { RediSearch, type SchemaField } from 'src/search/redis-search';
+import { RediSearch, type SchemaField, type SearchResult } from 'src/search/redis-search';
 import { buildSearchableFields, extractSuggestionTerms } from 'src/search/searchable-text';
 import type { ServerDocument } from 'src/util/document-with-objectid-type';
 
@@ -32,6 +32,16 @@ const SCHEMAS: Record<string, SchemaField[]> = {
 };
 
 const FALLBACK_SCHEMA: SchemaField[] = [{ name: 'text', type: 'TEXT' }];
+
+const isMissingIndexError = (error: unknown): boolean => {
+  const message = error instanceof Error ? error.message : String(error);
+  return (
+    message.includes('SEARCH_INDEX_NOT_FOUND') ||
+    message.includes('Index not found') ||
+    message.includes('Unknown index name') ||
+    message.includes('no such index')
+  );
+};
 
 export class RediSearchService {
   readonly #client: RediSearch;
@@ -110,11 +120,22 @@ export class RediSearchService {
   async search(collection: string, query: string, limit = 100): Promise<ObjectId[]> {
     const trimmed = query.trim();
     if (trimmed.length === 0) return [];
-    try {
-      const result = await this.#client.search(`${this.#keyPrefix}${collection}`, trimmed, {
+    const indexName = this.#indexName(collection);
+    const runQuery = () =>
+      this.#client.search(indexName, trimmed, {
         limit: Math.min(limit, 100),
         prefixLastTerm: true,
       });
+    try {
+      let result: SearchResult;
+      try {
+        result = await runQuery();
+      } catch (error) {
+        if (!isMissingIndexError(error)) throw error;
+        warn(`Search index ${indexName} missing, recreating it and retrying`);
+        await this.#client.createIndex(indexName, { schema: this.#schemaFor(collection) });
+        result = await runQuery();
+      }
       const ids = result.hits.map(hit => new ObjectId(hit.id));
       log(
         `Searched in collection ${collection} with query "${trimmed}", found ${ids.length} results`,

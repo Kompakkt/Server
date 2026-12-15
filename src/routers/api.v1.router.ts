@@ -23,7 +23,6 @@ import {
   entityCollection,
   userCollection,
 } from 'src/mongo';
-import { exploreCache } from 'src/redis';
 import { ensureCompilationOnline } from 'src/jobs/ensure-compilation-online';
 import configServer from 'src/server.config';
 import type { ServerDocument } from 'src/util/document-with-objectid-type';
@@ -166,8 +165,6 @@ const apiV1Router = new Elysia().use(configServer).group('/api/v1', app =>
           err(message);
           return status(500, message);
         }
-
-        // entitiesCache.flush();
 
         const message = `Deleted ${collection} ${identifier}`;
         info(message);
@@ -370,8 +367,6 @@ const apiV1Router = new Elysia().use(configServer).group('/api/v1', app =>
               `Push diagnostics: resolveAny returned ${resolveResult ? 'a document' : 'UNDEFINED'} for ${collection} ${body._id}`,
             );
             if (!resolveResult) return status(500, 'Failed resolving saved document');
-
-            void exploreCache.flush();
 
             return resolveResult;
           },

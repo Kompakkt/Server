@@ -1,6 +1,6 @@
 import hash from 'object-hash';
 import { Configuration } from './configuration';
-import { log } from './logger';
+import { err, log } from './logger';
 
 const { Hostname: host, Port: port, DBOffset: offset } = Configuration.Redis;
 
@@ -28,10 +28,21 @@ export class CacheClient {
   }
 
   public async flush() {
-    return this.redis
-      .send('FLUSHDB', [])
-      .then(() => log(`Flushed Redis DB ${this.db}`))
-      .catch(err => err('Failed to flush Redis DB', err));
+    try {
+      // Use SCAN+UNLINK: flushing a whole DB drops RediSearch indexes globally, even on another DB.
+      let cursor = '0';
+      do {
+        const result = await this.redis.send('SCAN', [cursor, 'MATCH', '*', 'COUNT', '500']);
+        cursor = result[0];
+        const keys = result[1] as string[];
+        if (keys.length > 0) {
+          await this.redis.send('UNLINK', keys);
+        }
+      } while (cursor !== '0');
+      log(`Flushed Redis DB ${this.db}`);
+    } catch (error) {
+      err('Failed to flush Redis DB', error);
+    }
   }
 
   public async keys(pattern: string) {
@@ -95,7 +106,4 @@ export const usersCache = new CacheClient(offset + 2, 1);
 export const sessionCache = new CacheClient(offset + 3, 60);
 // Cache additional information when resolving objects
 export const resolveCache = new CacheClient(offset + 4, 60);
-// Cache explore requests
-export const exploreCache = new CacheClient(offset + 5, 60);
-
 export const pluginCache = new CacheClient(offset + 7, 60);
