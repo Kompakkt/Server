@@ -41,6 +41,7 @@ import { saveHandler } from './modules/api.v1/save-to-collection';
 import { deleteAny } from './modules/api.v1/deletion-strategies';
 import { userDataCollectionRouter } from './modules/user-management/userdata-collection.router';
 import { profileRouter } from './modules/user-management/profile.router';
+import { changelogRouter } from './modules/api.v2/changelog.router';
 
 async function getAccessibleDigitalEntityIds(userdata: AuthUser) {
   const profileIds = (userdata.profiles ?? []).map(profile => profile.profileId);
@@ -67,6 +68,7 @@ const apiV2Router = new Elysia().use(configServer).group('/api/v2', app =>
   app
     .use(authService)
     .use(permissionService)
+    .use(changelogRouter)
     .group('/profile', app => app.use(profileRouter))
     .group('/user-data/get-collection', app => app.use(userDataCollectionRouter))
     .post(

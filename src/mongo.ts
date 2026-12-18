@@ -18,6 +18,7 @@ import { retryWithBackoff } from './util/retry-with-backoff';
 import { Environment } from './environment';
 import type { IMailCollection } from './types/mails';
 import type { AccountEventDocument } from './types/account-events';
+import type { ChangelogEntry } from './util/changelog-diff';
 const { Hostname, Port, ClientURL } = Configuration.Mongo;
 
 export const mongoClient = ClientURL
@@ -129,6 +130,7 @@ export const personCollection =
 export const physicalEntityCollection =
   entitiesDb.collection<ServerDocument<IPhysicalEntity>>('physicalentity');
 export const tagCollection = entitiesDb.collection<ServerDocument<{ value?: string }>>('tag');
+export const changelogCollection = entitiesDb.collection<ChangelogEntry>('changelog');
 
 entityCollection.createIndex({ 'relatedDigitalEntity._id': 1 });
 followsCollection.createIndex({ follower: 1, following: 1 }, { unique: true }).catch(() => {});
@@ -137,6 +139,7 @@ userCollection.createIndex({ 'profiles.type': 1 }).catch(() => {});
 accountEventCollection.createIndex({ userId: 1, occurredAt: -1 }).catch(() => {});
 accountEventCollection.createIndex({ eventType: 1, occurredAt: -1 }).catch(() => {});
 accountEventCollection.createIndex({ 'actor.userId': 1, 'occurredAt': -1 }).catch(() => {});
+changelogCollection.createIndex({ type: 1, entityId: 1, timestamp: -1 }).catch(() => {});
 migrationCollection
   .findOne({ name: Migrations.migrateCreatorAndAccessFields })
   .then((migrated): any =>

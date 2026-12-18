@@ -51,6 +51,7 @@
     "elysia-helmet": "^3.1.0",
     "elysia-prometheus": "^1.1.1",
     "jose": "^6.2.2",
+    "json-diff-ts": "^5.1.2",
     "ky": "^1.14.3",
     "mime": "^4.1.0",
     "mongodb": "7.1.1",

@@ -26,6 +26,7 @@
         "elysia-helmet": "^3.1.0",
         "elysia-prometheus": "^1.1.1",
         "jose": "^6.2.2",
+        "json-diff-ts": "^5.1.2",
         "ky": "^1.14.3",
         "mime": "^4.1.0",
         "mongodb": "7.1.1",
@@ -843,6 +844,8 @@
     "js-yaml": ["js-yaml@4.3.2", "", { "dependencies": { "argparse": "^2.0.1" }, "bin": { "js-yaml": "bin/js-yaml.js" } }, "sha512-SFNOvSJ+Dgf/9An904Yx+CgSlIPCkIpao4qo51lpee25TIRejdH3rhR4EZMGoNx3/TP3O+wzWuiTFl4sqbltzA=="],
 
     "jsesc": ["jsesc@3.1.0", "", { "bin": { "jsesc": "bin/jsesc" } }, "sha512-/sM3dO2FOzXjKQhJuo0Q173wf2KOo8t4I8vHy6lF9poUp7bKT0/NHE8fPX23PwfhnykfqnC2xRxOnVw5XuGIaA=="],
+
+    "json-diff-ts": ["json-diff-ts@5.1.2", "", {}, "sha512-E8070txFwrIPMcUacx9HIkgiLHbnrXVuU/AL9wCSZ/4d/V9kizljFX3lszWPZmZ33JL6l/1EwXMdWutqdMKrSQ=="],
 
     "json-schema-traverse": ["json-schema-traverse@1.0.0", "", {}, "sha512-NM8/P9n3XjXhIZn1lLhkFaACTOURQXjWhV4BA/RnOv8xvgqtqpAX9IO4mRQxSx1Rlo4tqzeqb0sOlruaOy3dug=="],
 

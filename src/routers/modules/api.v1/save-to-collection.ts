@@ -14,6 +14,7 @@ import {
   isEntity,
   isUnresolved,
 } from '@kompakkt/common';
+import { recordDigitalEntityUpdate } from 'src/changelog';
 import { err, log } from 'src/logger';
 import {
   annotationCollection,
@@ -25,6 +26,7 @@ import {
 } from 'src/mongo';
 import { entitiesCache } from 'src/redis';
 import type { ServerDocument } from 'src/util/document-with-objectid-type';
+import { buildNextDocument } from 'src/util/changelog-diff';
 import { MAX_PREVIEW_IMAGE_RESOLUTION, updatePreviewImage } from 'src/util/image-helpers';
 import { stripUser } from 'src/util/userdata-transformation';
 import { HookManager } from './hooks';
@@ -352,7 +354,14 @@ const createSaver = <T extends ServerDocument<T>>(
   additionalProcessing?: (
     obj: ServerDocument<IDocument>,
     userdata: ServerDocument<IUserData>,
+    actingProfile?: ProfileReference,
   ) => Promise<unknown>,
+  afterSaveObserver?: (context: {
+    previousDoc?: T | null;
+    savedDoc: T;
+    userdata: ServerDocument<IUserData>;
+    actingProfile?: ProfileReference;
+  }) => unknown,
 ) => {
   return async (
     obj: ServerDocument<IDocument> | string | undefined,
@@ -378,7 +387,7 @@ const createSaver = <T extends ServerDocument<T>>(
 
     if (additionalProcessing) {
       log(`Running additional processing on ${collection.collectionName} ${obj._id}`);
-      await additionalProcessing(obj, userdata).catch(error => {
+      await additionalProcessing(obj, userdata, actingProfile).catch(error => {
         err(
           `Error running additional processing on ${collection.collectionName} ${obj._id}`,
           error,
@@ -400,6 +409,9 @@ const createSaver = <T extends ServerDocument<T>>(
     log(`Finished onTransform hooks ${collection.collectionName} ${obj._id}`);
 
     log(`Saving ${collection.collectionName} ${obj._id}`);
+    const previousDoc = afterSaveObserver
+      ? ((await collection.findOne({ _id: new ObjectId(obj._id) } as any)) as T | null)
+      : undefined;
     transformed._id = undefined;
     delete transformed._id;
     const saved = await collection
@@ -412,6 +424,17 @@ const createSaver = <T extends ServerDocument<T>>(
         err(`Error saving ${collection.collectionName} ${obj._id}`, error);
         return false;
       });
+    if (saved && afterSaveObserver) {
+      const savedDoc = {
+        ...(previousDoc ? buildNextDocument(previousDoc, transformed as Partial<T>) : transformed),
+        _id: previousDoc ? previousDoc._id : obj._id,
+      } as T;
+      await Promise.resolve(
+        afterSaveObserver({ previousDoc, savedDoc, userdata, actingProfile }),
+      ).catch(error => {
+        err(`Error in afterSave observer ${collection.collectionName} ${obj._id}`, error);
+      });
+    }
     log(`Running afterSave hooks ${collection.collectionName} ${obj._id}`);
     await HookManager.runHooks(
       collection.collectionName as Collection,
@@ -430,24 +453,45 @@ const annotationSaver = createSaver(annotationCollection, transformAnnotation);
 const compilationSaver = createSaver(
   compilationCollection,
   transformCompilation,
-  async (obj, userdata) => {
+  async (obj, userdata, actingProfile) => {
     if (!isCompilation(obj)) return;
     return Promise.all([
-      ...Object.values(obj.annotations).map(annotation => annotationSaver(annotation, userdata)),
-      ...Object.values(obj.entities).map(entity => entitySaver(entity, userdata)),
+      ...Object.values(obj.annotations).map(annotation =>
+        annotationSaver(annotation, userdata, actingProfile),
+      ),
+      ...Object.values(obj.entities).map(entity => entitySaver(entity, userdata, actingProfile)),
     ]);
   },
 );
 
-const digitalEntitySaver = createSaver(digitalEntityCollection, transformDigitalEntity);
+const digitalEntitySaver = createSaver(
+  digitalEntityCollection,
+  transformDigitalEntity,
+  undefined,
+  async ({ previousDoc, savedDoc, userdata, actingProfile }) => {
+    if (!previousDoc) return;
+    await recordDigitalEntityUpdate({
+      previousDoc: previousDoc as ServerDocument<IDigitalEntity>,
+      nextDoc: savedDoc as ServerDocument<IDigitalEntity>,
+      userdata,
+      actingProfile,
+    });
+  },
+);
 
-const entitySaver = createSaver(entityCollection, transformEntity, async (obj, userdata) => {
-  if (!isEntity(obj)) return;
-  return Promise.all([
-    ...Object.values(obj.annotations).map(annotation => annotationSaver(annotation, userdata)),
-    digitalEntitySaver(obj.relatedDigitalEntity, userdata),
-  ]);
-});
+const entitySaver = createSaver(
+  entityCollection,
+  transformEntity,
+  async (obj, userdata, actingProfile) => {
+    if (!isEntity(obj)) return;
+    return Promise.all([
+      ...Object.values(obj.annotations).map(annotation =>
+        annotationSaver(annotation, userdata, actingProfile),
+      ),
+      digitalEntitySaver(obj.relatedDigitalEntity, userdata, actingProfile),
+    ]);
+  },
+);
 
 const physicalEntitySaver = createSaver(physicalEntityCollection, transformPhysicalEntity);
 
@@ -464,14 +508,14 @@ export const saveHandler = async ({
 }) => {
   switch (collection) {
     case Collection.annotation:
-      return annotationSaver(body, userdata);
+      return annotationSaver(body, userdata, actingProfile);
     case Collection.compilation:
       return compilationSaver(body, userdata, actingProfile);
     case Collection.digitalentity:
-      return digitalEntitySaver(body, userdata);
+      return digitalEntitySaver(body, userdata, actingProfile);
     case Collection.entity:
       return entitySaver(body, userdata, actingProfile);
     case Collection.physicalentity:
-      return physicalEntitySaver(body, userdata);
+      return physicalEntitySaver(body, userdata, actingProfile);
   }
 };
