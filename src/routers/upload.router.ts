@@ -4,10 +4,16 @@ import { Elysia, t, type UnwrapSchema } from 'elysia';
 import { ObjectId } from 'mongodb';
 import type { Dirent } from 'node:fs';
 import { createWriteStream } from 'node:fs';
-import { exists, readdir, realpath, rm, stat, symlink } from 'node:fs/promises';
+import { exists, mkdir, readdir, realpath, rename, rm, stat, symlink } from 'node:fs/promises';
 import { basename, dirname, extname, join } from 'node:path';
 import slugify from 'slugify';
-import { IFileSchema, type IEntity, type IFile } from '@kompakkt/common';
+import {
+  EntityAccessRole,
+  IFileSchema,
+  UserRank,
+  type IEntity,
+  type IFile,
+} from '@kompakkt/common';
 import { Configuration } from 'src/configuration';
 import { RootDirectory } from 'src/environment';
 import { err, info, log, warn } from 'src/logger';
@@ -18,6 +24,7 @@ import { ensure } from 'src/util/file-related-helpers';
 import { typedObjectEntries } from 'src/util/typed-object-entries';
 import { waitUntilFileExists } from 'src/util/wait-until-file-exists';
 import { authService } from './handlers/auth.service';
+import { PermissionHelper } from './handlers/permission.service';
 import type { ServerDocument } from 'src/util/document-with-objectid-type';
 import { RouterTags } from './tags';
 import { parseHttpRangeHeaders } from 'src/util/parse-http-range-headers';
@@ -289,6 +296,109 @@ const PRECOMPRESSED_TYPES = [
 
 // Prepare folder structure
 const { UploadDirectory } = Configuration.Uploads;
+const uploadDirectoryRoot = UploadDirectory.replaceAll(/^\/+|\/+$/g, '');
+
+const AUDIO_PROCESSING_POLL_INTERVAL_MS = 500;
+const AUDIO_PROCESSING_TIMEOUT_MS = 5 * 60 * 1000;
+const SUPPORTED_AUDIO_EXTENSIONS = new Set([
+  '.mp3',
+  '.wav',
+  '.flac',
+  '.m4a',
+  '.aac',
+  '.wma',
+  '.opus',
+  '.ogg',
+  '.oga',
+  '.aiff',
+  '.webm',
+]);
+
+const sanitizeAudioAssetBaseName = (filename: string) => {
+  const normalized = basename(filename.replaceAll('\\', '/'));
+  const extension = extname(normalized);
+  const base = Array.from(extension ? normalized.slice(0, -extension.length) : normalized)
+    .filter(char => {
+      const code = char.charCodeAt(0);
+      return code >= 0x20 && code !== 0x7f;
+    })
+    .join('')
+    .replaceAll(/[^\p{L}\p{N}\s._()'+-]/gu, '_')
+    .trim()
+    .replace(/^\.+/, '');
+  return base || 'audio';
+};
+
+/** Resolve the model upload directory name from existing file links, falling back to the entity id. */
+const resolveEntityModelDirectoryName = (entity: ServerDocument<IEntity>) => {
+  const candidates = [
+    entity.processed?.raw,
+    entity.processed?.high,
+    entity.processed?.medium,
+    entity.processed?.low,
+    ...(entity.files ?? []).map(file => file.file_link),
+  ];
+  for (const candidate of candidates) {
+    if (!candidate) continue;
+    const segments = candidate.replace(/^\/+/, '').split('/').filter(Boolean);
+    if (segments.length < 3 || segments[0] !== uploadDirectoryRoot || segments[1] !== 'model') {
+      continue;
+    }
+    const modelDirectoryName = segments[2];
+    if (!modelDirectoryName || modelDirectoryName === '.' || modelDirectoryName === '..') {
+      continue;
+    }
+    return modelDirectoryName;
+  }
+  return entity._id.toString();
+};
+
+const getEntityAssetDirectory = (modelDirectoryName: string) =>
+  join(RootDirectory, uploadDirectoryRoot, 'model', modelDirectoryName, 'assets');
+
+const buildAssetUrl = (modelDirectoryName: string, fileName: string) =>
+  `/server/${uploadDirectoryRoot}/model/${encodeURIComponent(modelDirectoryName)}/assets/${encodeURIComponent(fileName)}`;
+
+const listEntityAssets = async (entity: ServerDocument<IEntity>) => {
+  const modelDirectoryName = resolveEntityModelDirectoryName(entity);
+  const assetDirectory = getEntityAssetDirectory(modelDirectoryName);
+  const entries = await readdir(assetDirectory, { withFileTypes: true }).catch(() => []);
+  return entries
+    .filter(entry => entry.isFile())
+    .map(entry => entry.name)
+    .sort((a, b) => a.localeCompare(b))
+    .map(name => ({ name, url: buildAssetUrl(modelDirectoryName, name) }));
+};
+
+const processAudioAssetWithKompressor = async (uuid: string) => {
+  const { Enabled, Hostname, Port } = Configuration.Kompressor;
+  if (!Enabled) throw new Error('Kompressor audio processing is disabled');
+
+  const queueResponse = await fetch(
+    `http://${Hostname}:${Port}/process/audio/${encodeURIComponent(uuid)}`,
+  ).then(response => response.json());
+  if (!isKompressorQueueResponse(queueResponse) || queueResponse.status !== 'OK') {
+    throw new Error(
+      `Failed to queue audio processing with Kompressor: ${Bun.inspect(queueResponse)}`,
+    );
+  }
+
+  const deadline = Date.now() + AUDIO_PROCESSING_TIMEOUT_MS;
+  while (Date.now() <= deadline) {
+    const state = await fetch(
+      `http://${Hostname}:${Port}/progress/${encodeURIComponent(uuid)}`,
+    ).then(response => response.json());
+    if (!isKompressorStateResponse(state)) {
+      throw new Error(`Invalid response from Kompressor progress endpoint: ${Bun.inspect(state)}`);
+    }
+    if (state.state === 'DONE') return;
+    if (state.state === 'ERROR') {
+      throw new Error(state.message ?? 'Kompressor audio processing failed');
+    }
+    await new Promise(resolve => setTimeout(resolve, AUDIO_PROCESSING_POLL_INTERVAL_MS));
+  }
+  throw new Error('Timed out waiting for Kompressor audio processing');
+};
 
 const uploadRouter = new Elysia()
   .use(configServer)
@@ -627,9 +737,120 @@ const uploadRouter = new Elysia()
       },
     },
   )
-
+  .get(
+    '/upload/assets/:entityId',
+    async ({ status, params: { entityId } }) => {
+      if (!ObjectId.isValid(entityId)) return status(404, 'Entity not found');
+      const entity = await entityCollection.findOne({ _id: new ObjectId(entityId) });
+      if (!entity) return status(404, 'Entity not found');
+      return { status: 'OK' as const, files: await listEntityAssets(entity) };
+    },
+    {
+      params: t.Object({ entityId: t.String() }),
+      response: {
+        200: t.Object({
+          status: t.Literal('OK'),
+          files: t.Array(t.Object({ name: t.String(), url: t.String() })),
+        }),
+        404: t.Any(),
+      },
+      detail: {
+        description: "List the audio asset files stored in an entity's model asset directory.",
+        tags: [RouterTags.Upload],
+      },
+    },
+  )
   .group('/upload', { isLoggedIn: true }, group =>
     group
+      .post(
+        '/asset',
+        async ({ status, body: { entityId, file, profileId }, userdata }) => {
+          if (!userdata) return status(403, 'Forbidden');
+          if (!ObjectId.isValid(entityId)) return status(404, 'Entity not found');
+          const entity = await entityCollection.findOne({ _id: new ObjectId(entityId) });
+          if (!entity) return status(404, 'Entity not found');
+
+          const canEdit =
+            userdata.role === UserRank.admin ||
+            (await PermissionHelper.isUserMinimumRole(
+              entity,
+              userdata,
+              EntityAccessRole.editor,
+              profileId,
+            ));
+          if (!canEdit) {
+            return status(403, 'User does not have permission to edit this entity');
+          }
+
+          const originalName = basename(file.name.replaceAll('\\', '/'));
+          const extension = extname(originalName).toLowerCase();
+          if (!extension || !SUPPORTED_AUDIO_EXTENSIONS.has(extension)) {
+            return status(400, `Unsupported audio format: ${extension || 'missing extension'}`);
+          }
+
+          const baseName = sanitizeAudioAssetBaseName(originalName);
+          const outputName = `${baseName}.ogg`;
+          const tempId = new ObjectId().toString();
+          const stageDirectory = join(RootDirectory, uploadDirectoryRoot, 'audio', tempId);
+          const inputPath = join(stageDirectory, `${baseName}${extension}`);
+          const outputPath = join(stageDirectory, 'out', outputName);
+
+          try {
+            await ensure(inputPath);
+            await Bun.write(inputPath, file);
+            await processAudioAssetWithKompressor(tempId);
+
+            if (!(await Bun.file(outputPath).exists())) {
+              throw new Error(`Kompressor did not produce the expected output ${outputName}`);
+            }
+
+            const modelDirectoryName = resolveEntityModelDirectoryName(entity);
+            const assetDirectory = getEntityAssetDirectory(modelDirectoryName);
+            await mkdir(assetDirectory, { recursive: true });
+            const assetPath = join(assetDirectory, outputName);
+            await rename(outputPath, assetPath);
+
+            return {
+              status: 'OK' as const,
+              file_name: outputName,
+              file_url: buildAssetUrl(modelDirectoryName, outputName),
+            };
+          } catch (error) {
+            err(`Failed processing audio asset for entity ${entityId}`, error);
+            return status(
+              500,
+              error instanceof Error ? error.message : 'Failed processing audio asset',
+            );
+          } finally {
+            await rm(stageDirectory, { recursive: true, force: true }).catch(cleanupError => {
+              err(`Failed removing asset staging directory ${stageDirectory}`, cleanupError);
+            });
+          }
+        },
+        {
+          body: t.Object({
+            entityId: t.String(),
+            file: t.File({ maxSize: '4096m' }),
+            profileId: t.Optional(t.String()),
+          }),
+          response: {
+            200: t.Object({
+              status: t.Literal('OK'),
+              file_name: t.String(),
+              file_url: t.String(),
+            }),
+            400: t.Any(),
+            403: t.Any(),
+            404: t.Any(),
+            500: t.Any(),
+          },
+          detail: {
+            description:
+              'Upload one audio asset for an existing entity, convert it to OGG Vorbis through Kompressor, and store it in the model assets directory.',
+            tags: [RouterTags.Upload],
+          },
+        },
+      )
       .post(
         '/chunk/init',
         async ({ status }) => {
