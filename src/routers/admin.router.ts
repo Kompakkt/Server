@@ -11,7 +11,11 @@ import {
 } from '@kompakkt/common';
 import { validateDocuments } from 'src/util/schema-validator';
 import { Configuration } from 'src/configuration';
-import { passwordResetRequestTemplate, userroleUpdatedTemplate } from 'src/emails';
+import {
+  emailChangedTemplate,
+  passwordResetRequestTemplate,
+  userroleUpdatedTemplate,
+} from 'src/emails';
 import { sendReactMail } from 'src/mailer';
 import {
   annotationCollection,
@@ -27,6 +31,18 @@ import { resolveUsersDataObject } from './modules/user-management/users';
 import { updateParentCompilationsOnline } from 'src/jobs/ensure-compilation-online';
 import { RouterTags } from './tags';
 import { getMailDomainFromPublicURL } from 'src/util/get-mail-domain';
+import {
+  AccountEventActorKind,
+  AccountEventSource,
+  AccountEventType,
+} from 'src/types/account-events';
+import {
+  deleteAccountEvent,
+  escapeRegExp,
+  isValidMail,
+  makeAccountEventActor,
+  recordAccountEvent,
+} from 'src/util/account-events';
 import { err, info } from 'src/logger';
 
 const gatherDbCollectionStats = async <T extends Document>(
@@ -270,14 +286,31 @@ const adminRouter = new Elysia()
       )
       .post(
         '/promoteuser',
-        async ({ status, body: { identifier, role } }) => {
+        async ({ status, body: { identifier, role }, userdata }) => {
+          if (!userdata) return status(403, 'Forbidden');
           const _id = new ObjectId(identifier);
 
           const user = await userCollection.findOne({ _id });
           if (!user) return status(404, 'Not Found');
 
+          const event = await recordAccountEvent({
+            user,
+            eventType: AccountEventType.roleChanged,
+            source: AccountEventSource.adminApi,
+            actor: makeAccountEventActor(userdata, AccountEventActorKind.admin),
+            before: { role: user.role },
+            after: { role },
+          }).catch(error => {
+            err('Failed recording role change event:', error);
+            return undefined;
+          });
+          if (!event) return status(500, 'Internal Server Error');
+
           const updateResult = await userCollection.updateOne({ _id }, { $set: { role } });
-          if (!updateResult) return status(500, 'Internal Server Error');
+          if (!updateResult.acknowledged) {
+            await deleteAccountEvent(event._id);
+            return status(500, 'Internal Server Error');
+          }
 
           if (Configuration.Mailer?.Target && isUserRank(user.role)) {
             void sendReactMail({
@@ -305,6 +338,7 @@ const adminRouter = new Elysia()
           },
           response: {
             200: t.Object({ status: t.String() }),
+            403: t.Any(),
             404: t.Any(),
             500: t.Any(),
           },
@@ -352,9 +386,22 @@ const adminRouter = new Elysia()
       )
       .post(
         '/resetpassword/:username',
-        async ({ status, params: { username } }) => {
+        async ({ status, params: { username }, userdata }) => {
+          if (!userdata) return status(403, 'Forbidden');
           const user = await userCollection.findOne({ username });
           if (!user) return status(404, 'User not found');
+
+          const event = await recordAccountEvent({
+            user,
+            eventType: AccountEventType.adminPasswordResetRequested,
+            source: AccountEventSource.adminApi,
+            actor: makeAccountEventActor(userdata, AccountEventActorKind.admin),
+            metadata: { requestedByAdministrator: true },
+          }).catch(error => {
+            err('Failed recording admin password reset event:', error);
+            return undefined;
+          });
+          if (!event) return status(500, 'Internal Server Error');
 
           const resetToken = randomBytes(32).toString('hex');
           const tokenExpiration = Date.now() + 86400000; // 24 hours
@@ -364,7 +411,10 @@ const adminRouter = new Elysia()
             { $set: { resetToken, tokenExpiration } },
             { upsert: true },
           );
-          if (!updateResult) return status(500, 'Internal Server Error');
+          if (!updateResult.acknowledged) {
+            await deleteAccountEvent(event._id);
+            return status(500, 'Internal Server Error');
+          }
 
           const success = await sendReactMail({
             from: `noreply@${getMailDomainFromPublicURL()}`,
@@ -376,7 +426,10 @@ const adminRouter = new Elysia()
               requestedByAdministrator: true,
             }),
           });
-          if (!success) return status(500, 'Internal Server Error');
+          if (!success) {
+            await deleteAccountEvent(event._id);
+            return status(500, 'Internal Server Error');
+          }
 
           return { status: 'OK' };
         },
@@ -390,6 +443,7 @@ const adminRouter = new Elysia()
           },
           response: {
             200: t.Object({ status: t.String() }),
+            403: t.Any(),
             404: t.Any(),
             500: t.Any(),
           },
@@ -397,14 +451,31 @@ const adminRouter = new Elysia()
       )
       .post(
         '/setuserflags',
-        async ({ status, body: { identifier, flags } }) => {
+        async ({ status, body: { identifier, flags }, userdata }) => {
+          if (!userdata) return status(403, 'Forbidden');
           const _id = new ObjectId(identifier);
 
           const user = await userCollection.findOne({ _id });
           if (!user) return status(404, 'Not Found');
 
+          const event = await recordAccountEvent({
+            user,
+            eventType: AccountEventType.flagsChanged,
+            source: AccountEventSource.adminApi,
+            actor: makeAccountEventActor(userdata, AccountEventActorKind.admin),
+            before: { flags: user.flags ?? [] },
+            after: { flags },
+          }).catch(error => {
+            err('Failed recording flag change event:', error);
+            return undefined;
+          });
+          if (!event) return status(500, 'Internal Server Error');
+
           const updateResult = await userCollection.updateOne({ _id }, { $set: { flags } });
-          if (!updateResult) return status(500, 'Internal Server Error');
+          if (!updateResult.acknowledged) {
+            await deleteAccountEvent(event._id);
+            return status(500, 'Internal Server Error');
+          }
 
           return { status: 'OK' as const };
         },
@@ -415,12 +486,143 @@ const adminRouter = new Elysia()
           }),
           response: {
             200: t.Object({ status: t.Literal('OK') }),
+            403: t.Any(),
             404: t.Any(),
             500: t.Any(),
           },
           detail: {
             description: 'Set permission flags for a user',
             tags: [RouterTags.Admin],
+          },
+        },
+      )
+      .post(
+        '/changeuseremail',
+        async ({ status, body: { identifier, mail, reason, ticketRef }, userdata }) => {
+          if (!userdata) return status(403, 'Forbidden');
+          if (!ObjectId.isValid(identifier)) return status(400, 'Invalid user identifier');
+
+          const _id = new ObjectId(identifier);
+          const newMail = mail.trim();
+          if (!isValidMail(newMail)) return status(400, 'Invalid email address');
+
+          const user = await userCollection.findOne({ _id });
+          if (!user) return status(404, 'User not found');
+          if (user.mail.trim().toLowerCase() === newMail.toLowerCase()) {
+            return status(400, 'New email matches current email');
+          }
+
+          const existingUser = await userCollection.findOne({
+            _id: { $ne: _id },
+            mail: { $regex: `^${escapeRegExp(newMail)}$`, $options: 'i' },
+          });
+          if (existingUser) return status(409, 'Email address already in use');
+
+          const event = await recordAccountEvent({
+            user,
+            eventType: AccountEventType.emailChanged,
+            source: AccountEventSource.adminApi,
+            actor: makeAccountEventActor(userdata, AccountEventActorKind.admin),
+            reason,
+            ticketRef,
+            before: { mail: user.mail },
+            after: { mail: newMail },
+          }).catch(error => {
+            err('Failed recording email change event:', error);
+            return undefined;
+          });
+          if (!event) return status(500, 'Internal Server Error');
+
+          const updateResult = await userCollection.updateOne({ _id }, { $set: { mail: newMail } });
+          if (!updateResult.acknowledged) {
+            await deleteAccountEvent(event._id);
+            return status(500, 'Internal Server Error');
+          }
+
+          const success = await sendReactMail({
+            from: `noreply@${getMailDomainFromPublicURL()}`,
+            to: newMail,
+            subject: 'Your Kompakkt email address has been changed',
+            jsx: emailChangedTemplate({ prename: user.prename, mail: newMail }),
+          });
+          if (!success) return status(500, 'Failed sending notification mail');
+
+          return { status: 'OK' as const };
+        },
+        {
+          body: t.Object({
+            identifier: t.String(),
+            mail: t.String(),
+            reason: t.Optional(t.String()),
+            ticketRef: t.Optional(t.String()),
+          }),
+          detail: {
+            description: 'Change the email address of a user and notify the new address',
+            tags: [RouterTags.Admin],
+          },
+          response: {
+            200: t.Object({ status: t.Literal('OK') }),
+            400: t.Any(),
+            403: t.Any(),
+            404: t.Any(),
+            409: t.Any(),
+            500: t.Any(),
+          },
+        },
+      )
+      .post(
+        '/logoutuser',
+        async ({ status, body: { identifier, reason, ticketRef }, userdata }) => {
+          if (!userdata) return status(403, 'Forbidden');
+          if (!ObjectId.isValid(identifier)) return status(400, 'Invalid user identifier');
+
+          const _id = new ObjectId(identifier);
+          const user = await userCollection.findOne({ _id });
+          if (!user) return status(404, 'User not found');
+
+          const currentTokenVersion = user.tokenVersion ?? 0;
+          const event = await recordAccountEvent({
+            user,
+            eventType: AccountEventType.sessionInvalidated,
+            source: AccountEventSource.adminApi,
+            actor: makeAccountEventActor(userdata, AccountEventActorKind.admin),
+            reason,
+            ticketRef,
+            before: { tokenVersion: currentTokenVersion },
+            after: { tokenVersion: currentTokenVersion + 1 },
+          }).catch(error => {
+            err('Failed recording session invalidation event:', error);
+            return undefined;
+          });
+          if (!event) return status(500, 'Internal Server Error');
+
+          const updateResult = await userCollection.updateOne(
+            { _id },
+            { $inc: { tokenVersion: 1 } },
+          );
+          if (!updateResult.acknowledged) {
+            await deleteAccountEvent(event._id);
+            return status(500, 'Internal Server Error');
+          }
+
+          return { status: 'OK' as const };
+        },
+        {
+          body: t.Object({
+            identifier: t.String(),
+            reason: t.Optional(t.String()),
+            ticketRef: t.Optional(t.String()),
+          }),
+          detail: {
+            description: 'Invalidate all sessions for a user by incrementing tokenVersion',
+            tags: [RouterTags.Admin],
+          },
+          response: {
+            200: t.Object({ status: t.Literal('OK') }),
+            400: t.Any(),
+            403: t.Any(),
+            404: t.Any(),
+            500: t.Any(),
           },
         },
       )

@@ -8,6 +8,16 @@ import { getSAMLConfig } from './config';
 import { samlProfileToUser } from './saml';
 import { createNewUserProfile } from 'src/util/create-new-user-profile';
 import { ssoPopupResponse } from 'src/util/sso-popup-response';
+import {
+  AccountEventActorKind,
+  AccountEventSource,
+  AccountEventType,
+} from 'src/types/account-events';
+import {
+  deleteAccountEvent,
+  makeAccountEventActor,
+  recordAccountEvent,
+} from 'src/util/account-events';
 
 export const SSONFDI4CultureRouterTag = 'SSO NFDI4Culture';
 
@@ -88,24 +98,37 @@ const handleSAMLCallback = async ({
     const resolvedUser = await userCollection.findOne({ username, mail, strategy });
     if (!resolvedUser) {
       log(`${user.fullname} is not registered yet. Creating new account...`);
-      const userProfile = await createNewUserProfile(user).catch(profileError => {
+      const newUser = { ...user, _id: new ObjectId(), profiles: [...user.profiles] };
+      const registeredEvent = await recordAccountEvent({
+        user: newUser,
+        eventType: AccountEventType.accountRegistered,
+        source: AccountEventSource.plugin,
+        actor: makeAccountEventActor(newUser, AccountEventActorKind.user),
+        after: { username, mail, role: newUser.role },
+        metadata: { strategy },
+      }).catch(eventError => {
+        err('SSO-NFDI4Culture: Error recording account registration event:', eventError);
+        return undefined;
+      });
+      if (!registeredEvent) return null;
+
+      const userProfile = await createNewUserProfile(newUser).catch(profileError => {
         warn('Error creating user profile for new user:', profileError);
         return null;
       });
       if (!userProfile) {
+        await deleteAccountEvent(registeredEvent._id);
         return null;
       }
-      user.profiles.push(userProfile);
+      newUser.profiles.push(userProfile);
 
-      const insertResult = await userCollection.insertOne({
-        ...user,
-        _id: new ObjectId(),
-      });
+      const insertResult = await userCollection.insertOne(newUser);
       if (!insertResult.acknowledged) {
+        await deleteAccountEvent(registeredEvent._id);
         return null;
       }
 
-      const insertedUser = await userCollection.findOne({ _id: insertResult.insertedId });
+      const insertedUser = await userCollection.findOne({ _id: newUser._id });
       if (!insertedUser) {
         return null;
       }
@@ -114,6 +137,18 @@ const handleSAMLCallback = async ({
     return resolvedUser;
   })();
   if (!userdata) return fail(500, 'Failed to retrieve or create user');
+
+  const loginEvent = await recordAccountEvent({
+    user: userdata,
+    eventType: AccountEventType.loginSucceeded,
+    source: AccountEventSource.plugin,
+    actor: makeAccountEventActor(userdata, AccountEventActorKind.user),
+    metadata: { strategy },
+  }).catch(eventError => {
+    err('SSO-NFDI4Culture: Error recording login event:', eventError);
+    return undefined;
+  });
+  if (!loginEvent) return fail(500, 'Failed recording login event');
 
   const origin = request.headers.get('origin') ?? '';
   const isLocalhost = origin.includes('localhost') || origin.includes('127.0.0.1');

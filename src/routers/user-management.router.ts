@@ -23,6 +23,16 @@ import {
 import { authService, signInBody } from './handlers/auth.service';
 import { getMailDomainFromPublicURL } from 'src/util/get-mail-domain';
 import { createNewUserProfile } from 'src/util/create-new-user-profile';
+import {
+  AccountEventActorKind,
+  AccountEventSource,
+  AccountEventType,
+} from 'src/types/account-events';
+import {
+  deleteAccountEvent,
+  makeAccountEventActor,
+  recordAccountEvent,
+} from 'src/util/account-events';
 import { RouterTags } from './tags';
 
 const userManagementRouter = new Elysia()
@@ -46,6 +56,18 @@ const userManagementRouter = new Elysia()
           if (userdata instanceof Error) {
             return status(401, userdata);
           }
+
+          const loginEvent = await recordAccountEvent({
+            user: userdata,
+            eventType: AccountEventType.loginSucceeded,
+            source: AccountEventSource.userApi,
+            actor: makeAccountEventActor(userdata, AccountEventActorKind.user),
+            metadata: { strategy: strategy ?? 'default' },
+          }).catch(error => {
+            warn('Error recording login event:', error);
+            return undefined;
+          });
+          if (!loginEvent) return status(500, 'Failed recording login event');
 
           const origin = request.headers.get('origin') ?? '';
           const isLocalhost = origin.includes('localhost') || origin.includes('127.0.0.1');
@@ -77,6 +99,7 @@ const userManagementRouter = new Elysia()
           response: {
             200: IUserDataSchema,
             401: t.Any(),
+            500: t.Any(),
           },
           body: signInBody,
           detail: {
@@ -114,11 +137,24 @@ const userManagementRouter = new Elysia()
             profiles: [],
           };
 
+          const registeredEvent = await recordAccountEvent({
+            user: adjustedUser,
+            eventType: AccountEventType.accountRegistered,
+            source: AccountEventSource.userApi,
+            actor: makeAccountEventActor(adjustedUser, AccountEventActorKind.user),
+            after: { username, mail, role },
+          }).catch(error => {
+            warn('Error recording account registration event:', error);
+            return undefined;
+          });
+          if (!registeredEvent) return status(500, 'Failed recording account registration event');
+
           const userProfile = await createNewUserProfile(adjustedUser).catch(err => {
             warn('Error creating user profile for new user:', err);
             return null;
           });
           if (!userProfile) {
+            await deleteAccountEvent(registeredEvent._id);
             return status(500, 'Failed creating user profile');
           }
           adjustedUser.profiles.push(userProfile);
@@ -130,6 +166,7 @@ const userManagementRouter = new Elysia()
           ]).then(results => results.every(result => result.status === 'fulfilled'));
 
           if (!transactionResult) {
+            await deleteAccountEvent(registeredEvent._id);
             return status(500, 'Failed creating user');
           }
 
@@ -252,12 +289,27 @@ const userManagementRouter = new Elysia()
             profiles.push(userProfile);
           }
 
+          const event = await recordAccountEvent({
+            user: userdata,
+            eventType: AccountEventType.onboardingCompleted,
+            source: AccountEventSource.userApi,
+            actor: makeAccountEventActor(userdata, AccountEventActorKind.user),
+            after: { prename, surname, fullname },
+          }).catch(error => {
+            warn('Error recording onboarding event:', error);
+            return undefined;
+          });
+          if (!event) return status(500, 'Failed recording onboarding event');
+
           const updatedUser = await userCollection.findOneAndUpdate(
             { _id: userdata._id },
             { $set: { prename, surname, fullname, flags, profiles } },
             { returnDocument: 'after' },
           );
-          if (!updatedUser) return status(500, 'Failed updating user');
+          if (!updatedUser) {
+            await deleteAccountEvent(event._id);
+            return status(500, 'Failed updating user');
+          }
 
           info(`User ${updatedUser.username} completed onboarding`);
 
@@ -293,6 +345,17 @@ const userManagementRouter = new Elysia()
             const user = await userCollection.findOne({ username });
             if (!user) return status(404, 'Not Found');
 
+            const event = await recordAccountEvent({
+              user,
+              eventType: AccountEventType.passwordResetRequested,
+              source: AccountEventSource.userApi,
+              actor: makeAccountEventActor(user, AccountEventActorKind.user),
+            }).catch(error => {
+              warn('Error recording password reset request event:', error);
+              return undefined;
+            });
+            if (!event) return status(500, 'Internal Server Error');
+
             const resetToken = randomBytes(32).toString('hex');
             const tokenExpiration = Date.now() + 86400000; // 24 hours
 
@@ -301,7 +364,10 @@ const userManagementRouter = new Elysia()
               { $set: { resetToken, tokenExpiration } },
               { upsert: true },
             );
-            if (!updateResult) return status(500, 'Internal Server Error');
+            if (!updateResult.acknowledged) {
+              await deleteAccountEvent(event._id);
+              return status(500, 'Internal Server Error');
+            }
 
             const success = await sendReactMail({
               from: `noreply@${getMailDomainFromPublicURL()}`,
@@ -309,7 +375,10 @@ const userManagementRouter = new Elysia()
               subject: 'Kompakkt password reset request',
               jsx: passwordResetRequestTemplate({ prename: user.prename, resetToken }),
             });
-            if (!success) return status(500, 'Internal Server Error');
+            if (!success) {
+              await deleteAccountEvent(event._id);
+              return status(500, 'Internal Server Error');
+            }
 
             return { status: 'OK' };
           } catch (error) {
@@ -351,6 +420,17 @@ const userManagementRouter = new Elysia()
           )
             return status(400, 'Invalid or expired token');
 
+          const event = await recordAccountEvent({
+            user,
+            eventType: AccountEventType.passwordResetConfirmed,
+            source: AccountEventSource.userApi,
+            actor: makeAccountEventActor(user, AccountEventActorKind.user),
+          }).catch(error => {
+            warn('Error recording password reset confirmation event:', error);
+            return undefined;
+          });
+          if (!event) return status(500, 'Internal Server Error');
+
           // Remove token
           const updateResult = await userTokenCollection.updateOne(
             { username },
@@ -358,17 +438,26 @@ const userManagementRouter = new Elysia()
               $unset: { resetToken: '', tokenExpiration: '' },
             },
           );
-          if (!updateResult) return status(500, 'Internal Server Error');
+          if (!updateResult.acknowledged) {
+            await deleteAccountEvent(event._id);
+            return status(500, 'Internal Server Error');
+          }
 
           // Update password
           const success = await updateUserPassword(user.username, password);
-          if (!success) return status(500, 'Internal Server Error');
+          if (!success) {
+            await deleteAccountEvent(event._id);
+            return status(500, 'Internal Server Error');
+          }
 
           const incResult = await userCollection.updateOne(
             { _id: user._id },
             { $inc: { tokenVersion: 1 } },
           );
-          if (!incResult.modifiedCount) return status(500, 'Internal Server Error');
+          if (!incResult.modifiedCount) {
+            await deleteAccountEvent(event._id);
+            return status(500, 'Internal Server Error');
+          }
 
           return { status: 'OK' };
         },
@@ -396,13 +485,27 @@ const userManagementRouter = new Elysia()
           const user = await userCollection.findOne({ mail });
           if (!user) return status(400);
 
+          const event = await recordAccountEvent({
+            user,
+            eventType: AccountEventType.forgotUsernameRequested,
+            source: AccountEventSource.userApi,
+            actor: makeAccountEventActor(user, AccountEventActorKind.user),
+          }).catch(error => {
+            warn('Error recording forgot-username event:', error);
+            return undefined;
+          });
+          if (!event) return status(500);
+
           const success = await sendReactMail({
             from: `noreply@${getMailDomainFromPublicURL()}`,
             to: user.mail,
             subject: 'Your Kompakkt username',
             jsx: forgotUsernameTemplate(user),
           });
-          if (!success) return status(500);
+          if (!success) {
+            await deleteAccountEvent(event._id);
+            return status(500);
+          }
 
           return { status: 'OK' };
         },

@@ -6,6 +6,16 @@ import { err, log } from 'src/logger';
 import { type AuthUser, userCollection } from 'src/mongo';
 import configServer from 'src/server.config';
 import { ssoPopupResponse } from 'src/util/sso-popup-response';
+import {
+  AccountEventActorKind,
+  AccountEventSource,
+  AccountEventType,
+} from 'src/types/account-events';
+import {
+  deleteAccountEvent,
+  makeAccountEventActor,
+  recordAccountEvent,
+} from 'src/util/account-events';
 import { getOIDCConfig } from './config';
 
 const getClientConfig = async () => {
@@ -174,14 +184,42 @@ const oidcRouter = new Elysia()
               _id: new ObjectId(),
             };
 
+            const registeredEvent = await recordAccountEvent({
+              user: newUser,
+              eventType: AccountEventType.accountRegistered,
+              source: AccountEventSource.plugin,
+              actor: makeAccountEventActor(newUser, AccountEventActorKind.user),
+              after: { username, mail: email, role: newUser.role },
+              metadata: { strategy: 'oidc' },
+            }).catch(error => {
+              err('OIDC: Error recording account registration event:', error);
+              return undefined;
+            });
+            if (!registeredEvent) return false;
+
             const insertResult = await userCollection.insertOne(newUser as any);
-            if (!insertResult.acknowledged) return false;
+            if (!insertResult.acknowledged) {
+              await deleteAccountEvent(registeredEvent._id);
+              return false;
+            }
             return newUser;
           }
           return resolvedUser;
         })();
 
         if (!userdata) return fail(500, 'Failed to retrieve or create user');
+
+        const loginEvent = await recordAccountEvent({
+          user: userdata,
+          eventType: AccountEventType.loginSucceeded,
+          source: AccountEventSource.plugin,
+          actor: makeAccountEventActor(userdata, AccountEventActorKind.user),
+          metadata: { strategy: 'oidc' },
+        }).catch(error => {
+          err('OIDC: Error recording login event:', error);
+          return undefined;
+        });
+        if (!loginEvent) return fail(500, 'Failed recording login event');
 
         const origin = request.headers.get('origin') ?? '';
         const isLocalhost = origin.includes('localhost') || origin.includes('127.0.0.1');
