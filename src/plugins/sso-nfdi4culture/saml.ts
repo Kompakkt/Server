@@ -19,7 +19,9 @@ export const samlProfileToUser = (profile: Profile) => {
       _id: new ObjectId(),
       username: profile.uid.toString(),
       fullname:
-        profile.cn?.toString() || [prename, surname].filter(Boolean).join(' ') || profile.uid.toString(),
+        profile.cn?.toString() ||
+        [prename, surname].filter(Boolean).join(' ') ||
+        profile.uid.toString(),
       prename,
       surname,
       mail: mail,

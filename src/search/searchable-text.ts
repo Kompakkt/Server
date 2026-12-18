@@ -58,7 +58,9 @@ const prepareMetadataEntity = (
     persons: entity.persons.map(preparePerson),
     institutions: entity.institutions.map(prepareInstitution),
     phyObjs:
-      isDigitalEntity(entity) && entity.phyObjs ? [prepareMetadataEntity(entity.phyObjs)] : undefined,
+      isDigitalEntity(entity) && entity.phyObjs
+        ? [prepareMetadataEntity(entity.phyObjs)]
+        : undefined,
   };
 };
 

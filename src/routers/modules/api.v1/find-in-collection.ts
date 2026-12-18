@@ -7,11 +7,7 @@ import {
   type IUserData,
 } from '@kompakkt/common';
 import type { ServerDocument } from 'src/util/document-with-objectid-type';
-import {
-  RESOLVE_FULL_DEPTH,
-  resolveCompilation,
-  resolveEntity,
-} from './resolving-strategies';
+import { RESOLVE_FULL_DEPTH, resolveCompilation, resolveEntity } from './resolving-strategies';
 import { checkIsOwner } from '../user-management/users';
 import { PermissionHelper } from 'src/routers/handlers/permission.service';
 import { log } from 'src/logger';

@@ -20,7 +20,14 @@ import {
 } from '@kompakkt/common';
 import { makeUserOwnerOf, undoUserOwnerOf } from './modules/user-management/users';
 import { resolveEntity, resolveCompilation } from './modules/api.v1/resolving-strategies';
-import type { CreatorField, ICompilation, IDocument, IInstitution, IPerson, ProfileReference } from '@kompakkt/common';
+import type {
+  CreatorField,
+  ICompilation,
+  IDocument,
+  IInstitution,
+  IPerson,
+  ProfileReference,
+} from '@kompakkt/common';
 import type { AuthUser } from 'src/mongo';
 import { ObjectId } from 'mongodb';
 import { info, warn } from 'src/logger';
@@ -83,7 +90,7 @@ const apiV2Router = new Elysia().use(configServer).group('/api/v2', app =>
         // TODO: What happens if multiple users are owners only in userdata?
         if (!entity.access) {
           const entityExistsInUserdata = userdata.data.entity?.find(
-            id => !!id && (typeof id === 'string' ? true : !!((id as IDocument)._id)),
+            id => !!id && (typeof id === 'string' ? true : !!(id as IDocument)._id),
           );
           if (!entityExistsInUserdata) {
             return status(400, 'Entity not found in user data');
@@ -248,7 +255,8 @@ const apiV2Router = new Elysia().use(configServer).group('/api/v2', app =>
           ? currentRole === EntityAccessRole.owner
           : (userdata.data.entity?.some(
               other =>
-                docId === (typeof other === 'string' ? other : (other as IDocument)?._id?.toString()),
+                docId ===
+                (typeof other === 'string' ? other : (other as IDocument)?._id?.toString()),
             ) ?? false);
         if (!isOwner) return status(403, 'You must be an owner to transfer ownership');
 
@@ -449,9 +457,13 @@ const apiV2Router = new Elysia().use(configServer).group('/api/v2', app =>
 
         const digitalEntities = await digitalEntityCollection
           .find({ _id: { $in: digitalEntityIds.map(id => new ObjectId(id)) } })
-          .project<{ persons?: unknown[]; institutions?: unknown[]; phyObjs?: { persons?: unknown[]; institutions?: unknown[] } | null }>({
-            persons: 1,
-            institutions: 1,
+          .project<{
+            persons?: unknown[];
+            institutions?: unknown[];
+            phyObjs?: { persons?: unknown[]; institutions?: unknown[] } | null;
+          }>({
+            'persons': 1,
+            'institutions': 1,
             'phyObjs.persons': 1,
             'phyObjs.institutions': 1,
           })

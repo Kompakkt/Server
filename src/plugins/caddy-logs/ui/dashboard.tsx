@@ -140,18 +140,10 @@ export const DashboardPage = ({ data }: { data: DashboardData }) => (
       <Card title="Requests per day">
         <div suppressHydrationWarning style={{ flex: 1, minHeight: 240 }}>
           <ResponsiveContainer width="100%" height="100%">
-            <BarChart
-              layout="vertical"
-              data={[...data.days].reverse()}
-            >
+            <BarChart layout="vertical" data={[...data.days].reverse()}>
               <CartesianGrid strokeDasharray="3 3" horizontal={false} />
               <XAxis type="number" tick={{ fontSize: 11 }} tickFormatter={formatCount} />
-              <YAxis
-                type="category"
-                dataKey="date"
-                width={90}
-                tick={{ fontSize: 11 }}
-              />
+              <YAxis type="category" dataKey="date" width={90} tick={{ fontSize: 11 }} />
               <Tooltip formatter={formatCount} />
               <Bar dataKey="requests" fill="#4e79a7" />
             </BarChart>

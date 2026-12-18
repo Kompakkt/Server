@@ -134,7 +134,10 @@ const entryToId = (entry: unknown): string | undefined => {
  * Entries stored on entity arrays are either refs (`{_id}` or a bare id) or
  * legacy inline documents carrying their own data.
  */
-const resolveEntry = <T extends { _id: Id }>(entry: unknown, map: Map<string, T>): T | undefined => {
+const resolveEntry = <T extends { _id: Id }>(
+  entry: unknown,
+  map: Map<string, T>,
+): T | undefined => {
   if (entry && typeof entry === 'object' && !('_id' in entry && Object.keys(entry).length === 1))
     return entry as T;
   const id = entryToId(entry);
@@ -187,7 +190,8 @@ export const migrateInlineAgents = async () => {
     });
 
     const resolveContactValue = (value: unknown): IContact => {
-      if (value instanceof ObjectId) return toContact(contactMap.get(value.toString()) ?? { _id: "" });
+      if (value instanceof ObjectId)
+        return toContact(contactMap.get(value.toString()) ?? { _id: '' });
       if (!value || typeof value !== 'object') return { ...EMPTY_CONTACT };
       if ('_id' in value && Object.keys(value).length === 1) {
         const doc = resolveEntry(value, contactMap);
@@ -206,7 +210,8 @@ export const migrateInlineAgents = async () => {
     });
 
     const resolveAddressValue = (value: unknown): IAddress => {
-      if (value instanceof ObjectId) return toAddress(addressMap.get(value.toString()) ?? { _id: "" });
+      if (value instanceof ObjectId)
+        return toAddress(addressMap.get(value.toString()) ?? { _id: '' });
       if (!value || typeof value !== 'object') return { ...EMPTY_ADDRESS };
       if ('_id' in value && Object.keys(value).length === 1) {
         const doc = resolveEntry(value, addressMap);
@@ -360,7 +365,8 @@ export const migrateInlineAgents = async () => {
 
       let phyObj: InlinePhyObj | undefined;
       const phyList = Array.isArray(doc.phyObjs) ? doc.phyObjs : [];
-      if (phyList.length > 1) log(`Digital entity ${entityId} has ${phyList.length} phyObjs, keeping the first`);
+      if (phyList.length > 1)
+        log(`Digital entity ${entityId} has ${phyList.length} phyObjs, keeping the first`);
       const phyEntry = phyList[0];
       if (phyEntry !== undefined && phyEntry !== null) {
         const physicalEntityDoc = resolveEntry(phyEntry, physicalEntityMap);
@@ -372,7 +378,8 @@ export const migrateInlineAgents = async () => {
       const $unset: Record<string, string> = {};
       if (!Bun.deepEquals(doc.tags ?? [], tags)) $set.tags = tags;
       if (!Bun.deepEquals(doc.persons ?? [], persons)) $set.persons = persons;
-      if (!Bun.deepEquals(doc.institutions ?? [], institutionList)) $set.institutions = institutionList;
+      if (!Bun.deepEquals(doc.institutions ?? [], institutionList))
+        $set.institutions = institutionList;
       if (phyObj) {
         if (!Bun.deepEquals(doc.phyObjs, phyObj)) $set.phyObjs = phyObj;
       } else if (doc.phyObjs !== undefined && doc.phyObjs !== null) {
@@ -403,7 +410,9 @@ export const migrateInlineAgents = async () => {
       if (Object.keys(related).length <= 1) continue;
       const relatedId = (related as { _id?: unknown })._id;
       if (stringifyId(relatedId) === undefined) {
-        log(`Entity ${entityDoc._id.toString()} has an embedded relatedDigitalEntity without a usable _id`);
+        log(
+          `Entity ${entityDoc._id.toString()} has an embedded relatedDigitalEntity without a usable _id`,
+        );
         continue;
       }
       entityOps.push({
@@ -414,8 +423,7 @@ export const migrateInlineAgents = async () => {
       });
       stats.flattenedEntities++;
     }
-    if (entityOps.length > 0)
-      await entityCollection.bulkWrite(entityOps, { ordered: false });
+    if (entityOps.length > 0) await entityCollection.bulkWrite(entityOps, { ordered: false });
 
     await SearchIndexJobState.buildSearchIndex();
 
